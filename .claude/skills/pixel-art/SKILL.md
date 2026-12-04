@@ -121,6 +121,11 @@ These came from studying how a reference renders a waterfall scene (an array-per
   - Shading inside a slab (`f` 0 at its top → 1 at its underside): `.78 − .5·f^1.6 + .12·bump(f ≈ .22)` gives a lit top and a darker belly; `±.15` lumps along the slab; `±.13` big rounded masses `fbm(p·.006)`. A dark crevice under each slab where `f > .9`, broken by noise.
   - Crevice: one deep vertical crevice; slab lines are offset by 17 px across it so they do not line up.
   - Season: snow (winter) on slab tops, rarer moss in spring; the winter face is darker by .12.
+- **A wall turning into shadow (user feedback 2026-12-04: "flat black, too geometric and sharp; the reference has realistic shading that changes with day and night"):** never paint the shaded side as its own flat-coloured shape.
+  - Keep computing the same rock (slabs, crevices, snow ledges) across the boundary, then darken it by a soft shadow factor `shade = sm(edge − 12, edge + 18, px)`. Let the edge wander a little with the slabs (`±4` noise, `±3` per slab, `±2.5` per lump), since a lit slab sticks out further into the light.
+  - Day colour in shadow: the same hue, darker (`r·.6, g·.55, b·.6 + 18`). Shade it cool (`r·.34 + 12, g·.4 + 22, b·.5 + 90`) only in a ~40 px strip by the falls. An all-blue shade read as a flat cut-out.
+  - Night: give the shaded side a lower moonlight factor (`.4`) than the moonlit face, so the corner stays darker at night too.
+  - Record the shade in a map and keep sunbeams out of it.
 - **Ivy that reads like the reference:** a sagging garland under the rim (`y = rim + 36·sin(π·t)`, 5–7 px thick); 4–5 hanging clumps of different lengths (30–150 px), thick at the top and tapering to a tip; boughs drooping in from the frame edge (`y = y0 + 30·t²`, 9 → 3 px thick). Spring uses the leaf ramp. Winter puts snow on the tops and the lit side and dark green underneath. Evenly spaced thin strands read as a curtain or barcode.
 - **Sunbeams on a coloured wall:** keep them faint in winter (`× (.12 + .88·spring)`, `+56/+40/+14`) or a muted red wall turns saturated orange.
 - **Twigs from a measured list:** ~12 short strokes (25–30 px) placed where the reference shows them, dark `(52,34,38)`, 1–2 dots wide (`segDist < 2.2 px` on a 3-px grid), hidden only under the brightest tone. Generated fork trees made X-shaped crosses everywhere.
