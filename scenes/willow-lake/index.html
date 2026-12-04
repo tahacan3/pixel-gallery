@@ -272,8 +272,8 @@
     const dpr = window.devicePixelRatio || 1;
     C = Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
     cv.width = W * C; cv.height = H * C;
-    const cssW = W * C / dpr;
-    cv.style.width = cssW + 'px'; cv.style.height = H * C / dpr + 'px';
+    const cssW = Math.min(innerWidth, innerHeight * W / H);                  // fill the window
+    cv.style.width = cssW + 'px'; cv.style.height = cssW * H / W + 'px';
     hudEl.style.fontSize = clockEl.style.fontSize = cornerEl.style.fontSize = volEl.style.fontSize = document.getElementById('back').style.fontSize = Math.max(9, cssW * .0185) + 'px';
     mask = document.createElement('canvas'); mask.width = W * C; mask.height = H * C;
     const m = mask.getContext('2d'); m.fillStyle = '#000'; m.fillRect(0, 0, mask.width, mask.height);
@@ -620,6 +620,19 @@
         const x = Math.round(f.x + f.amp * Math.sin(f.k * T + f.ph)), y = Math.round((f.y + SNOW_V * T) % (H + 10) - 5);
         for (const [dx, dy] of f.big ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0]]) put(x + dx, y + dy, 250, 252, 255, a);
         if (x >= 0 && x < W && y >= 0 && y < H) flakesSeen++;
+      }
+    }
+
+    // ---- light shafts: a slow fan of sunbeams through the canopy (summer and autumn) ----
+    const rays = S.leaf * (1 - S.wint) * .17;
+    if (rays > .01) {
+      const sr = mix(255, 255, S.warm), sg = mix(250, 214, S.warm), sb = mix(214, 140, S.warm);
+      for (let y = 0; y < 120; y++) for (let x = 0; x < W; x++) {
+        const ang = Math.atan2(y + 14, x - 58), fade = sm(4, 26, y) * (1 - sm(70, 118, y));
+        const beam = Math.pow(.5 + .5 * Math.sin(ang * 31 + .35 * Math.sin(T * .23)), 6) * (.55 + .45 * Math.sin(ang * 7 - T * .11));
+        const a = rays * fade * beam; if (a < .004) continue;
+        const k = (y * W + x) * 3;
+        buf[k] += (sr - buf[k]) * a; buf[k + 1] += (sg - buf[k + 1]) * a; buf[k + 2] += (sb - buf[k + 2]) * a;
       }
     }
 

@@ -55,6 +55,11 @@
     return (h >>> 0) / 4294967295;
   }
   const R = (i, s) => hash(i, s, 90);
+  function vn(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+  }
   const mixC = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
   function grad(stops, s) {           // colour along a list of evenly spaced stops
     s = clamp(s) * (stops.length - 1); const k = Math.min(stops.length - 2, Math.floor(s));
@@ -136,7 +141,10 @@
     counts.colours = t >= 6 ? beat - 2 : 0;
     const bellCol = (v, u, c, r) => {
       if (colourOn <= 0) return ((Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0]);
-      const now = grad(PALETTES[pIdx], v), before = grad(PALETTES[pPrev], v);
+      // patches of a lighter colour drift over the dome, so it reads as a living, spotted bell
+      const spot = sm(.5, .62, vn((u + 1) * 2.3 + T * .15, v * 2.4, 43)) * (v < .85 ? 1 : 0);
+      const alt = k => grad(PALETTES[(k + 3) % PALETTES.length], .15);   // a contrasting colour for the patches
+      const now = mixC(grad(PALETTES[pIdx], v), alt(pIdx), spot * .8), before = mixC(grad(PALETTES[pPrev], v), alt(pPrev), spot * .8);
       const fresh = beat >= 4 ? (v < wave ? now : before) : now;
       const striped = (Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0];
       return mixC(striped, fresh, colourOn);
@@ -145,7 +153,7 @@
       const u = (px - cx) / hw, v = (py - top) / h;
       const rim = 1 + .16 * Math.cos(u * Math.PI / 2) + .05 * Math.sin(u * 9 + T * 2);   // wavy skirt, lower in the middle
       if (v < 0 || v > rim) continue;
-      const dome = u * u + (v < 1 ? (1 - v) * (1 - v) : 0);
+      const dome = Math.pow(Math.abs(u), 2.4) + (v < 1 ? Math.pow(1 - v, 2.4) : 0);   // round crown, nearly straight sides
       if (dome > 1) continue;
       const c = Math.round(px / CW), r = Math.round(py / CH);
       if (hash(c, r, 40) > form) {                                          // not gathered yet: a stray particle on its way
@@ -169,11 +177,13 @@
       const py = top + h * .72 + s * 300 * armGrow;
       if (s > armGrow) break;
       for (const side of [-1, 1]) {
-        const x0 = cx + side * 26 + 18 * Math.sin(s * 5 + T * .8 + side) - 40 * s * s, w = (30 - 14 * s) * (1 + .3 * Math.sin(s * 12 + T * 2 + side));
+        const x0 = cx + side * 30 + 22 * Math.sin(s * 5 + T * .8 + side) - 40 * s * s, w = (48 - 20 * s) * (1 + .3 * Math.sin(s * 12 + T * 2 + side));
         for (let dx = -w; dx <= w; dx += CW) {
           const c = Math.round((x0 + dx) / CW), r = Math.round(py / CH);
-          const ch = Math.abs(dx) > w - CW ? (side < 0 ? '|' : '/') : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
-          glyph(x0 + dx, py, ch, side < 0 ? armC : mixC(armC, bellCol(.95, 0), .4), (.85 - .35 * s) * fadeLoop);
+          const fold = Math.abs(Math.sin(dx * .13 + s * 9 + T * 1.6 + side));        // curtain folds: bright ridges, dim troughs
+          const ch = Math.abs(dx) > w - CW ? (side < 0 ? '|' : '/') : fold < .25 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
+          const col = mixC(side < 0 ? armC : mixC(armC, bellCol(.95, 0), .4), [255, 255, 255], fold > .85 ? .35 : 0);
+          glyph(x0 + dx, py, ch, col, (.98 - .4 * s) * (.6 + .4 * fold) * fadeLoop);
         }
       }
     }
@@ -184,14 +194,17 @@
     for (let k = 0; k < 14; k++) {
       if (k >= counts.tentacles) break;
       const u0 = -.92 + 1.84 * k / 13, x0 = cx + u0 * hw * .95, y0 = top + h * (1 + .12 * Math.cos(u0 * Math.PI / 2)) - 4;
-      const len = (300 + 140 * R(k, 6)) * tentGrow;
+      const len = (340 + 200 * R(k, 6)) * tentGrow;
       let px = x0, prev = x0;
+      const tc = mixC(bellCol(.98, u0), [255, 210, 230], .25);
       for (let d = 0; d < len; d += CH) {
         const s = d / 440;
         px = x0 + 22 * Math.sin(s * 6 + T * (.8 + .3 * R(k, 7)) + k) * s - 90 * s * s * (.6 + .6 * R(k, 8)) + u0 * 25 * s;
         const dx = px - prev; prev = px;
         const ch = Math.abs(dx) < 2.5 ? '|' : dx < 0 ? '/' : '\\';
-        glyph(px, y0 + d, ch, mixC(bellCol(.98, u0), [255, 200, 220], .35), (.62 - .4 * s) * fadeLoop);
+        const a = (.85 - .5 * s) * fadeLoop;
+        glyph(px, y0 + d, ch, tc, a);
+        if (s < .6) glyph(px + CW, y0 + d, ch, tc, a * .55);                    // a second strand: thicker near the bell
       }
     }
 
@@ -230,6 +243,7 @@
     ctx.fillStyle = '#020208'; ctx.fillRect(0, 0, cv.width, cv.height);
     ctx.globalCompositeOperation = 'lighter';
     ctx.globalAlpha = .9; ctx.filter = `blur(${6 * K}px)`; ctx.drawImage(gl, 0, 0);   // neon glow
+    ctx.globalAlpha = .55; ctx.filter = `blur(${2 * K}px)`; ctx.drawImage(gl, 0, 0);  // tight bloom around each letter
     ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.drawImage(gl, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
     return t;

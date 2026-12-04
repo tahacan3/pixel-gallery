@@ -65,6 +65,7 @@
   const fbm = (x, y, s) => vn(x, y, s) * .55 + vn(x * 2.03, y * 2.03, s + 7) * .3 + vn(x * 4.1, y * 4.1, s + 13) * .15;
   const lineY = (ax, ay, bx, by, x) => ay + (by - ay) * (x - ax) / (bx - ax);
   const R = (i, s) => hash(i, s, 90);
+  const TEX = '.,:;-=+*%#';                                     // background letters by brightness
 
   // ================= geometry (px on 720×860) =================
   const deckY = x => mix(380, 430, x / 720);                   // top of the bridge parapet
@@ -77,18 +78,29 @@
                  [322, 320, 398, 7], [510, 300, 410, 8], [447, 225, 412, 14], [662, 110, 552, 24]];
   const OFF_AT = [17.6, 17.85, 18.1, 18.35, 18.6, 18.85, 19.1, 19.35];   // the lamps go out, far to near
 
-  function surface(px, py) {          // 0 sky, 1 trees, 2 bridge, 3 snow on bridge, 4 water, 5 railing, 6 quay, 7 post
+  // the town behind the bridge: blocks of houses with a few lit windows
+  const roofY = px => { const b = Math.floor((px + 13) / 46); return 232 + 70 * hash(b, 1, 40) + (hash(b, 2, 40) > .6 ? 34 * (1 - Math.abs(((px + 13) % 46) / 23 - 1)) : 0); };
+  function surface(px, py) {          // 0 sky, 1 trees, 2 bridge, 3 snow on bridge, 4 water, 5 railing, 6 quay, 7 post, 8 houses, 9 arch ring, 10 balusters
     if (px > quayX(py)) return 6;
     const ry = railY(px);
     if (Math.abs(py - ry - 4) < 7) return 5;
     const dy = deckY(px);
     if (py >= dy && py < BRIDGE_BOT) {
-      for (const [cx, hw, h] of ARCHES) { const u = (px - cx) / hw, v = (BRIDGE_BOT - py) / h; if (u * u + v * v < 1) return py > BRIDGE_BOT - 8 ? 4 : 1; }
-      return py < dy + 4 ? 3 : 2;
+      let ring = 9;
+      for (const [cx, hw, h] of ARCHES) {
+        const u = (px - cx) / hw, v = (BRIDGE_BOT - py) / h, e = u * u + v * v;
+        if (e < 1) return py > BRIDGE_BOT - 8 ? 4 : 1;
+        ring = Math.min(ring, e);
+      }
+      if (ring < 1.28) return 9;                                   // the stone ring around each arch
+      if (py < dy + 4) return 3;
+      if (py < dy + 22) return ((px + 2) % 11) < 4.5 || py > dy + 18 ? 10 : 1;   // balusters of the parapet
+      return 2;
     }
     if (py >= BRIDGE_BOT || (py > dy && px > 690)) return 4;
-    const treeTop = 250 + 70 * fbm(px * .008, 1.3, 20);
-    return py > treeTop ? 1 : 0;
+    const treeTop = 318 + 46 * fbm(px * .01, 1.3, 20);
+    if (py > treeTop) return 1;
+    return py > roofY(px) ? 8 : 0;
   }
 
   // ================= static picture + one light map per lamp =================
@@ -100,7 +112,17 @@
     let v = 0, a = .3;
     if (K === 0) { v = 4 + 9 * sm(120, 400, py) + 5 * fbm(px * .01, py * .01, 22); a = .12; }
     else if (K === 1) { v = 9 + 10 * n; a = .2; }
-    else if (K === 2) { const stone = vn(px * .08, py * .12, 23); v = 46 + 22 * n + 10 * stone - 18 * sm(450, 560, py); a = .7; }
+    else if (K === 2) {                                            // stone courses with staggered joints
+      const row = Math.floor(py / 9), jx = ((px + (row & 1) * 9) % 18), joint = py % 9 < 1.3 || jx < 1.3;
+      v = (joint ? 30 : 48 + 14 * hash(Math.floor((px + (row & 1) * 9) / 18), row, 26)) + 16 * n - 18 * sm(450, 560, py); a = joint ? .4 : .75;
+    }
+    else if (K === 8) {                                            // houses: dark walls, a few warm windows
+      const wx = px % 15, wy = py % 19, lit = hash(Math.floor(px / 15), Math.floor(py / 19), 41) > .7;
+      v = 18 + 8 * n + 8 * (hash(Math.floor((px + 13) / 46), 3, 40)); a = .2;
+      if (wx > 5 && wx < 11 && wy > 6 && wy < 14) v = lit ? 130 + 60 * hash(Math.floor(px / 15), Math.floor(py / 19), 42) : 26;
+    }
+    else if (K === 9) { v = 70 + 22 * n + 14 * hash(Math.floor(Math.atan2(BRIDGE_BOT - py, px) * 40), 1, 27); a = .9; }
+    else if (K === 10) { const bar = ((px + 2) % 11) < 4.5; v = bar ? 72 + 18 * n : 30; a = bar ? .85 : .5; }
     else if (K === 3) { v = 150 + 30 * n; a = 1.2; }
     else if (K === 4) { v = 9 + 8 * sm(560, 860, py) + 5 * vn(px * .05, py * .2, 24); a = .3; }
     else if (K === 5) { const top = py < railY(px) + 1; v = top ? 150 : 74 + 20 * n; a = top ? 1.2 : .8; }
@@ -112,6 +134,10 @@
     LAMPS.forEach(([lx, hy, , s], k) => {
       const d = Math.hypot(px - lx, (py - hy) * 1.1), reach = 14 + s * 4;
       lights[k][i] = a * 130 * Math.exp(-Math.pow(d / reach, 1.1));   // light stays close to the lamp
+      if (K === 4 && py > BRIDGE_BOT) {                                 // its long, soft reflection in the river
+        const depth = (py - BRIDGE_BOT) / (VH - BRIDGE_BOT), wob = 3 * Math.sin(py * .21 + k);
+        lights[k][i] += 70 * Math.exp(-Math.pow((px - lx - wob) / (3 + s * .9), 2)) * (1 - .7 * depth) * (.6 + .4 * vn(px * .1, py * .4, 33 + k));
+      }
     });
   }
   // water cells of the letter grid (for reflections and rings)
@@ -176,25 +202,25 @@
 
     // ---- letters ----
     glyphs.length = 0; cellBusy.fill(0);
-    // halos of '#' around the lamps, a little different every frame
+    // a sparse sparkle of letters in the light around each lamp
     LAMPS.forEach(([lx, hy, , s], k) => {
       if (lv[k] < .05) return;
       const rr = 18 + s * 3.2;
       for (let dy = -rr; dy <= rr; dy += CH) for (let dx = -rr; dx <= rr; dx += CW) {
-        const d = Math.hypot(dx, dy * 1.2) / rr; if (d > 1) continue;
-        if (hash(Math.round((lx + dx) / CW), Math.round((hy + dy) / CH), Math.floor(t * 6) + k) > .65 - .4 * (1 - d)) continue;
-        glyph(lx + dx, hy + dy, d < .35 ? '#' : d < .7 ? '+' : '.', lv[k] * (1 - d) * .9);
+        const d = Math.hypot(dx, dy * 1.2) / rr; if (d > 1 || d < .3) continue;
+        if (hash(Math.round((lx + dx) / CW), Math.round((hy + dy) / CH), Math.floor(t * 6) + k) > .4 - .3 * d) continue;
+        glyph(lx + dx, hy + dy, d < .6 ? '+' : '.', lv[k] * (1 - d) * .7);
       }
       // reflection on the water: a wobbling stack of dashes under the lamp
       for (let py = BRIDGE_BOT + 6; py < VH; py += CH) {
         const r = Math.round(py / CH), depth = (py - BRIDGE_BOT) / (VH - BRIDGE_BOT);
-        const w = (4 + s * .9) * (1 - .3 * depth) * (.6 + .6 * hash(r, Math.floor(t * 4) + k, 31));
+        const w = (6 + s * 1.3) * (1 - .3 * depth) * (.6 + .6 * hash(r, Math.floor(t * 4) + k, 31));
         const off = Math.sin(t * 2.2 + r * .7 + k) * (2 + 4 * depth);
         for (let dx = -w; dx <= w; dx += CW) {
           const c = Math.round((lx + off + dx) / CW);
           if (c < 0 || c >= COLS || !waterCell[r * COLS + c]) continue;
           if (hash(c, r, Math.floor(t * 5) + k * 7) < .1 + .35 * depth) continue;
-          glyph(lx + off + dx, py, Math.abs(dx) < w * .5 ? '=' : '-', lv[k] * (.85 - .6 * depth));
+          glyph(lx + off + dx, py, Math.abs(dx) < w * .55 ? '=' : '-', lv[k] * (1 - .55 * depth));
         }
       }
     });
@@ -231,6 +257,16 @@
 
     // ---- draw the letters ----
     ctx.font = '600 11px ui-monospace,Consolas,monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // every free cell shows the picture under it as a dim letter, darker → lighter: the scene reads as type
+    ctx.fillStyle = '#cfd2d8';
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (cellBusy[r * COLS + c] > 0) continue;
+      const bx = Math.min(BW - 1, Math.floor(c * CW / BP)), by = Math.min(BH - 1, Math.floor(r * CH / BP)), b = bpix[(by * BW + bx) * 4];
+      if (b < 16) continue;
+      const q = Math.min(TEX.length - 1, Math.floor((b - 16) / 200 * TEX.length));
+      ctx.globalAlpha = .1 + .32 * Math.min(1, b / 200);
+      ctx.fillText(TEX[q], c * CW, r * CH);
+    }
     ctx.fillStyle = '#f2f2f2';
     for (let j = 0; j < glyphs.length; j += 4) { ctx.globalAlpha = glyphs[j + 3]; ctx.fillText(glyphs[j + 2], glyphs[j] * CW, glyphs[j + 1] * CH); }
     counts.letters = glyphs.length / 4;
@@ -242,6 +278,9 @@
       const g = ctx.createRadialGradient(lx, hy, 0, lx, hy, s * 3.2);
       g.addColorStop(0, `rgba(255,255,255,${.95 * lv[k]})`); g.addColorStop(.3, `rgba(255,255,255,${.5 * lv[k]})`); g.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(lx - s * 3.2, hy - s * 3.2, s * 6.4, s * 6.4);
+      const h = ctx.createRadialGradient(lx, hy, 0, lx, hy, 26 + s * 6);          // wide, faint haze in the falling snow
+      h.addColorStop(0, `rgba(235,238,245,${.22 * lv[k]})`); h.addColorStop(1, 'rgba(235,238,245,0)');
+      ctx.fillStyle = h; ctx.fillRect(lx - 26 - s * 6, hy - 26 - s * 6, 52 + s * 12, 52 + s * 12);
     });
     if (carA > 0) {
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 2.2);
