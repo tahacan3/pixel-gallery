@@ -79,6 +79,9 @@
     [[255, 240, 160], [250, 190, 70], [210, 110, 40], [140, 60, 50]],
     [[255, 90, 90], [255, 60, 150], [255, 180, 220], [255, 245, 250]],
   ];
+  // centre x of the bell every .5 s, measured from the reference: it is pushed sideways at each squeeze
+  const PATH_X = [420, 431, 413, 403, 400, 392, 375, 352, 345, 337, 308, 295, 287, 303, 279, 283, 289, 313, 322, 337,
+                  347, 373, 382, 384, 393, 409, 398, 394, 389, 389, 354, 339, 329, 329, 295, 290, 287, 300, 299, 304];
   const ARM_COL = [[90, 230, 255], [255, 120, 200], [255, 220, 90], [140, 255, 160], [255, 150, 90], [180, 140, 255], [120, 230, 255]];
 
   // small jellies in the background (outline letters), my own drawing
@@ -116,7 +119,6 @@
     const t = ((T % LOOP) + LOOP) % LOOP;
     cell.fill(0);
     const beat = Math.floor(t / BEAT), since = t - beat * BEAT;
-    const pulse = Math.exp(-since * 2.2) * sm(0, .12, since);               // squeeze right after each beat
     const fadeLoop = sm(0, .5, t) * (1 - sm(19.4, 20, t));
     counts.beats = beat + 1;
 
@@ -132,17 +134,32 @@
       SMALL.forEach((line, r) => { for (let k = 0; k < line.length; k++) if (line[k] !== ' ') glyph(x0 + k * CW, y + r * CH, line[k], c, .32 * fadeLoop); });
     });
 
-    // ---- pose: mid-loop the jelly swims up and to the right, so it leans and its arms trail behind ----
-    const swim = sm(6, 9, t) * (1 - sm(12.5, 14.5, t)) - .9 * sm(14.5, 15.6, t) * (1 - sm(17, 18.6, t));
-    const lean = .1 * swim + .025 * Math.sin(T * .7), cs = Math.cos(lean), sn = Math.sin(lean);
-    const form = sm(0, 1.4, t), grow = mix(.55, 1, sm(0, 3, t));            // particles gather into the bell
-    const HW = 188 * (1 - .08 * pulse) * grow, HD = 165 * (1 + .06 * pulse) * grow, RIM = 24 * grow;
-    const ox = 368 + 12 * Math.sin(T * .5) - 25 * swim, oy = 138 - 8 * pulse + 4 * Math.sin(T * .9);   // top centre of the bell
+    // ---- pose, measured from the reference: every 2 s (from 2.5 s) the bell squeezes in .28 s, ~26% narrower,
+    //      and jumps ~57 px; then it opens and sinks for 1.5 s. Each squeeze also pushes it sideways (PATH_X). ----
+    const squeeze = tt => {                                                   // 0 relaxed → 1 fully squeezed
+      if (tt < 2.25) return 0;
+      const s = ((tt - 2.5) % 2 + 2) % 2;
+      return s < .28 ? sm(0, .28, s) : 1 - sm(.28, 1.75, s);
+    };
+    const pathX = tt => {
+      const q = clamp(tt, 0, 19.75) * 2, i = Math.floor(q), f = q - i;
+      return mix(PATH_X[i], PATH_X[Math.min(i + 1, PATH_X.length - 1)], f * f * (3 - 2 * f));
+    };
+    function pose(tt) {
+      const c = squeeze(tt), g = mix(.55, 1, sm(0, 2.2, tt));
+      const vx = (pathX(tt + .4) - pathX(tt - .4)) / .8;                     // sideways speed, px/s
+      const lean = clamp(vx * .004, -.15, .15) + .02 * Math.sin(tt * .7);    // it leans into its swim
+      return { x: pathX(tt), y: mix(238, 160 - 57 * c, sm(2.2, 2.75, tt)), HW: 158 * (1 - .26 * c) * g, HD: 150 * (1 + .14 * c) * g,
+               RIM: 22 * g, cs: Math.cos(lean), sn: Math.sin(lean) };
+    }
+    const toP = (P, lx, ly) => [P.x + lx * P.cs - ly * P.sn, P.y + lx * P.sn + ly * P.cs];   // jelly frame → screen
+    // the body follows the bell with a delay that grows down its length: arms and tentacles stream behind each push
+    const lagged = (d, lag) => pose(t - lag * d / 400);
+    const P = pose(t), { HW, HD, RIM, cs, sn } = P, ox = P.x, oy = P.y;
     const cx = ox, top = oy;
-    const toW = (lx, ly) => [ox + lx * cs - ly * sn, oy + lx * sn + ly * cs];  // jelly frame → screen
-    const drag = s => (lean / .1) * 70 * s * s;                                 // lower parts trail behind the swim
+    const form = sm(0, 1.4, t);                                               // particles gather into the bell
 
-    // ---- bell: a dome with a wavy elliptic rim seen slightly from below ----
+    // ---- bell: a lit dome with a wavy elliptic rim seen slightly from below ----
     const colourOn = sm(5.6, 6.4, t), pIdx = Math.max(0, beat - 3) % PALETTES.length, pPrev = (pIdx + PALETTES.length - 1) % PALETTES.length;
     const wave = clamp(since / 1.2);                                         // the new palette washes down from the top
     counts.colours = t >= 6 ? beat - 2 : 0;
@@ -158,6 +175,7 @@
       return mixC(striped, fresh, colourOn);
     };
     const SUB = '1;:il|!';                                                    // the paler underside inside the rim
+    const lit = (col, k) => [col[0] * k, col[1] * k, col[2] * k];
     for (let r = Math.floor((oy - 60) / CH); r <= Math.ceil((oy + HD + RIM + 90) / CH); r++)
       for (let c = Math.floor((ox - HW - 80) / CW); c <= Math.ceil((ox + HW + 80) / CW); c++) {
         const px = c * CW, py = r * CH, dx = px - ox, dy = py - oy;
@@ -172,54 +190,65 @@
           glyph(px + Math.cos(a) * d, py + Math.sin(a) * d * .8, '.', bellCol(v, u), .5 * form + .2);
           continue;
         }
+        // volume: light the dome like a sphere, from the upper left and a little in front
+        const w = clamp((HD - ly) / HD), nz = Math.sqrt(Math.max(0, 1 - u * u - w * w));
+        const dot = clamp(-.45 * u + .55 * w + .7 * nz);
+        let sh = ly < HD ? .64 + .48 * dot : .9;
         let ch, a = .95, col = bellCol(v, u);
-        if (ly - domeY < 9 && Math.abs(u) < .35) ch = '-';                     // the flat crown
+        if (ly - domeY < 9 && Math.abs(u) < .35) ch = '-';                     // the crown
         else if (1 - Math.abs(u) < .05 || ly - domeY < 9) ch = u < 0 ? (ly < HD * .6 ? '/' : '|') : (ly < HD * .6 ? '\\' : '|');
         else if (frontY - ly < 9) ch = Math.abs(u) > .86 ? (u < 0 ? '\\' : '/') : '_';      // front of the rim: \___/
-        else if (Math.abs(ly - backY) < 5 && Math.abs(u) < .9) { ch = '_'; a = .7; }       // back of the rim, seen through
-        else if (ly > backY) { ch = SUB[Math.floor(hash(c, r, 44) * SUB.length)]; a = .5; col = mixC(col, [150, 120, 230], .35); }
+        else if (Math.abs(ly - backY) < 5 && Math.abs(u) < .9) { ch = '_'; a = .7; sh = .7; }   // back of the rim, seen through
+        else if (ly > backY) { ch = SUB[Math.floor(hash(c, r, 44) * SUB.length)]; a = .5; sh = .6; col = mixC(col, [150, 120, 230], .35); }
         else if (Math.abs(((u + 1) * 6) % 1 - .5) < .06 && v > .55) ch = '|';  // radial canals near the rim
         else { ch = FILL[Math.floor(hash(c, r, Math.floor(T * 2 + hash(c, r, 42) * 4)) * FILL.length)]; a = .74 + .22 * (1 - v); }
-        glyph(px, py, ch, col, a * fadeLoop);
+        col = lit(col, sh);
+        if (dot > .9 && ly < HD) col = mixC(col, [255, 255, 255], .35 * (dot - .9) * 10);   // a soft highlight
+        glyph(px, py, ch, col, a * (.62 + .38 * clamp(sh)) * fadeLoop);
       }
 
     // ---- frills: two sheets of diagonal strokes hanging under the bell, behind the arms ----
     const armGrow = sm(3, 5, t), armC = colourOn > .5 ? ARM_COL[pIdx] : [90, 200, 255];
     for (let d = 0; d < 270 * armGrow; d += CH * .5) {
-      const s = d / 270, ly = HD * .92 + d, half = HW * .46 * (1 - .5 * s), mid = 10 * Math.sin(s * 4 + T * .8) - drag(s);
+      const Q = lagged(d, .5), s = d / 270, ly = Q.HD * .92 + d, half = Q.HW * .5 * (1 - .5 * s), mid = 10 * Math.sin(s * 4 + T * .8);
       for (let lx = -half; lx <= half; lx += CW * .5) {
-        const [px, py] = toW(mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
+        const [px, py] = toP(Q, mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
         if (hash(c, r, 45) < .35) continue;
         const col = mixC(bellCol(.95, lx / HW), [140, 100, 210], .45);
         glyph(px, py, lx < 0 ? '\\' : '/', col, (.5 - .28 * s) * (.7 + .3 * Math.sin(lx * .2 + T * 2)) * fadeLoop);
       }
     }
-    // ---- oral arms: one twisting ribbon down the middle ----
+    // ---- oral arm: one ribbon down the middle that turns as it hangs (wide where it faces us, thin edge-on) ----
     for (let d = 0; d < 330 * armGrow; d += CH * .5) {
-      const s = d / 330, ly = HD * .85 + d;
-      const mid = 14 * Math.sin(s * 5 + T * .8) - drag(s) * 1.1, w = (56 - 26 * s) * (1 + .25 * Math.sin(s * 10 + T * 2));
+      const Q = lagged(d, .6), s = d / 330, ly = Q.HD * .85 + d, mid = 14 * Math.sin(s * 5 + T * .8);
+      const turn = Math.cos(s * 6 - T * 1.5), face = Math.abs(turn), w = (54 - 24 * s) * (.3 + .7 * face);
       for (let lx = -w; lx <= w; lx += CW * .5) {
-        const [px, py] = toW(mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
+        const [px, py] = toP(Q, mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
         const fold = Math.abs(Math.sin(lx * .13 + s * 9 + T * 1.6));            // folds: bright ridges, dim troughs
-        const ch = Math.abs(lx) > w - CW ? '|' : fold < .22 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
-        const col = mixC(armC, [255, 255, 255], fold > .85 ? .35 : 0);
-        glyph(px, py, ch, col, (.98 - .4 * s) * (.65 + .35 * fold) * fadeLoop);
+        const ch = Math.abs(lx) > w - CW ? '|' : fold < .22 || face < .35 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
+        const across = lx / Math.max(w, 1);                                        // rounded across its width: lit edge, shaded edge
+        const col = lit(mixC(armC, [255, 255, 255], fold > .85 ? .35 : 0), (.55 + .45 * face) * (1.05 - .3 * (across + 1) / 2));
+        glyph(px, py, ch, col, (.98 - .4 * s) * (.6 + .4 * fold) * (.65 + .35 * face) * fadeLoop);
       }
     }
 
-    // ---- tentacles: 14 thin lines from the rim; they flare out, hang, ripple and trail ----
+    // ---- tentacles: 14 around the rim (the far ones dimmer); they flare out, ripple and stream behind ----
     const tentGrow = sm(3.4, 5, t);
     counts.tentacles = Math.round(14 * clamp(tentGrow * 1.05));
     for (let k = 0; k < counts.tentacles; k++) {
-      const u0 = -.93 + 1.86 * k / 13, lx0 = u0 * HW * .97, ly0 = HD + RIM * Math.sqrt(1 - u0 * u0) * .85;
-      const len = (260 + 150 * R(k, 6)) * tentGrow, tc = mixC(bellCol(.98, u0), [255, 210, 230], .25);
-      let prev = toW(lx0, ly0);
-      for (let d = 4; d < len; d += 5) {
-        const s = d / 420;
-        const lx = lx0 + u0 * 30 * Math.sin(Math.min(s * 3, 1.57)) + 20 * s * Math.sin(s * 7 - T * (1.6 + .3 * R(k, 7)) + k) - drag(s);
-        const p = toW(lx, ly0 + d), ddx = p[0] - prev[0], ddy = p[1] - prev[1]; prev = p;
-        const ch = Math.abs(ddx) < .4 * ddy ? '|' : ddx < 0 ? '/' : '\\';
-        glyph(p[0], p[1], ch, tc, (.85 - .55 * s) * fadeLoop);
+      const th = 6.283 * (k + .5) / 14 + .25, u0 = Math.cos(th), z = Math.sin(th);   // z > 0: the near side of the rim
+      const len = (260 + 150 * R(k, 6)) * tentGrow, tc = mixC(bellCol(.98, u0), [255, 210, 230], .25), near = .45 + .55 * (z + 1) / 2;
+      let prev = null;
+      for (let d = 0; d < len; d += 5) {
+        const Q = lagged(d, .75), s = d / 420, lx0 = u0 * Q.HW * .95, ly0 = Q.HD + Q.RIM * z * .85;
+        const lx = lx0 + u0 * 30 * Math.sin(Math.min(s * 3, 1.57)) + 20 * s * Math.sin(s * 7 - T * (1.6 + .3 * R(k, 7)) + k);
+        const p = toP(Q, lx, ly0 + d);
+        if (prev) {
+          const ddx = p[0] - prev[0], ddy = p[1] - prev[1];
+          const ch = Math.abs(ddx) < .4 * Math.abs(ddy) ? '|' : ddx * ddy < 0 ? '/' : '\\';
+          glyph(p[0], p[1], ch, lit(tc, .6 + .4 * near), (.85 - .55 * s) * near * fadeLoop);
+        }
+        prev = p;
       }
     }
 
