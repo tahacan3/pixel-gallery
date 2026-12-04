@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Willow Lake</title>
+<style>
+  html,body{margin:0;height:100%;background:#030806;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  .wrap{position:relative;line-height:0}
+  canvas{display:block}
+  .mono{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;color:#e4eee6;
+        text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.5}
+  .hud{position:absolute;left:2.2%;bottom:1.6%}
+  .hud span{display:inline-block}
+  .clock{position:absolute;right:2.2%;top:1.4%}
+  .corner{position:absolute;right:2.2%;bottom:1.6%;text-align:right}
+  .topl{position:absolute;left:2.2%;top:1.4%;display:flex;align-items:center;gap:1.4em;line-height:1}
+  .vol{display:flex;align-items:center;gap:.5em;line-height:1;pointer-events:auto;opacity:.75}
+  .vol:hover{opacity:1}
+  .vol input{width:7em;margin:0;accent-color:#cfe3b0;cursor:pointer}
+  .back{line-height:1;text-decoration:none;pointer-events:auto;opacity:.75}
+  .back:hover{opacity:1}
+  .thumb .mono{display:none}   /* gallery preview: the scene only */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div class="mono clock" id="clock"></div>
+  <div class="mono hud" id="hud"></div>
+  <div class="mono corner" id="corner"></div>
+  <div class="topl">
+    <a class="mono back" id="back" href="../../">← gallery</a>
+    <label class="mono vol" id="vol" title="Volume (music starts on the first click)">♪ <input type="range" id="volR" min="0" max="100"><span id="hint">click for sound</span></label>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ?thumb = live preview inside the gallery: no HUD, no music
+  const THUMB = new URLSearchParams(location.search).has('thumb');
+  if (THUMB) document.body.classList.add('thumb');
+
+  // ================= grid and time =================
+  const W = 135, H = 161;            // dot grid (135×161 ≈ 720×860)
+  const LOOP = 21;                   // summer → autumn → winter → summer (s)
+  const PXW = 720 / W;               // measurements were taken at 720 px width
+  const gp = p => p / PXW;           // pixels → grid
+
+  // ================= helpers =================
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  const mix = (a, b, t) => a + (b - a) * t;
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+    h = (h ^ (h >>> 13)) * 1274126177 | 0; h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function vn(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+  }
+  const fbm = (x, y, s) => vn(x, y, s) * .55 + vn(x * 2.03, y * 2.03, s + 7) * .3 + vn(x * 4.1, y * 4.1, s + 13) * .15;
+  function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  const rand = rng(7319);
+  // colour ramp → 64-entry table
+  function lut(stops) {
+    const o = new Float32Array(64 * 3);
+    for (let i = 0; i < 64; i++) {
+      const s = i / 63; let k = 0;
+      while (k < stops.length - 2 && s > stops[k + 1][0]) k++;
+      const a = stops[k], b = stops[k + 1], f = clamp((s - a[0]) / (b[0] - a[0]));
+      for (let j = 0; j < 3; j++) o[i * 3 + j] = mix(a[1][j], b[1][j], f);
+    }
+    return o;
+  }
+  const lerpArr = (a, b, t, o) => { o[0] = mix(a[0], b[0], t); o[1] = mix(a[1], b[1], t); o[2] = mix(a[2], b[2], t); return o; };
+
+  // ================= geometry (720×860 px reference) =================
+  const LOWER = [[0,268],[50,240],[100,215],[160,195],[220,183],[280,175],[340,172],[400,176],[450,186],[500,204],[545,228],[585,258],[615,290],[660,312]];
+  const UPPER = [[0,28],[80,18],[160,12],[250,8],[340,8],[430,20],[500,40],[560,65],[610,95],[665,120]];
+  const TWIGS = [
+    [[240,10],[244,40],[247,68]], [[110,20],[80,45],[60,72],[45,105]], [[150,14],[170,45],[180,75],[172,105]],
+    [[300,8],[320,45],[345,85],[372,118],[392,150]], [[400,12],[412,40],[425,65]], [[560,65],[575,40],[590,18],[598,0]],
+    [[470,30],[462,60],[452,95],[440,130]], [[520,52],[512,80],[502,110]], [[60,24],[40,45],[18,62]],
+    [[100,215],[80,240],[60,265],[45,300]], [[150,197],[132,225],[120,255],[112,290]], [[200,186],[190,215],[176,245],[160,280]],
+    [[60,238],[42,256],[25,275]], [[250,180],[245,205],[240,225]], [[330,172],[345,150],[365,130],[395,118],[425,108]],
+    [[430,182],[440,160],[455,140],[475,122]], [[480,195],[492,175],[505,158]], [[540,226],[555,200],[565,175]],
+    [[200,10],[195,0]], [[130,15],[118,0]], [[380,10],[392,0]]
+  ];
+  function arcY(px) {   // y of the lower arc (px)
+    if (px <= LOWER[0][0]) return LOWER[0][1];
+    for (let k = 0; k < LOWER.length - 1; k++) {
+      const a = LOWER[k], b = LOWER[k + 1];
+      if (px <= b[0]) return mix(a[1], b[1], (px - a[0]) / (b[0] - a[0]));
+    }
+    return LOWER[LOWER.length - 1][1];
+  }
+  // trunk's left edge (v → u): upright at the top, root flaring left at the base
+  const TRUNK = [[0,.889],[.14,.883],[.27,.872],[.35,.858],[.58,.853],[.65,.847],[.70,.833],[.745,.817],[.79,.803],[.82,.798]];
+  // lower edge of the foliage mass (px): drops low on the left, opens an arch over the swing, closes softly over the trunk
+  const CANOPY_BOT = [[0,345],[72,335],[144,325],[216,310],[270,290],[300,240],[330,200],[380,187],[450,189],[500,200],[540,214],[580,230],[620,236],[660,224],[720,214]];
+  const canopyBot = px => { for (let k = 0; k < CANOPY_BOT.length - 1; k++) { const a = CANOPY_BOT[k], b = CANOPY_BOT[k + 1]; if (px <= b[0]) return mix(a[1], b[1], clamp((px - a[0]) / (b[0] - a[0]))); } return CANOPY_BOT[CANOPY_BOT.length - 1][1]; };
+  function trunkL(v) {
+    for (let k = 0; k < TRUNK.length - 1; k++) { const a = TRUNK[k], b = TRUNK[k + 1]; if (v <= b[0]) return mix(a[1], b[1], (v - a[0]) / (b[0] - a[0])); }
+    return TRUNK[TRUNK.length - 1][1];
+  }
+
+  // ================= static layers =================
+  const N = W * H;
+  const R1 = new Float32Array(N), R2 = new Float32Array(N), R3 = new Float32Array(N), R4 = new Float32Array(N);
+  const sunGlow = new Float32Array(N);
+  const leafN = new Float32Array(N);
+  const canS = new Float32Array(N), canE = new Float32Array(N), holeV = new Float32Array(N), thinR = new Float32Array(N);
+  const bladeN = new Float32Array(N), baseAO = new Float32Array(N);   // vertical grass tufts, shadow around the trunk base
+  const grassN = new Float32Array(N), shadowD = new Float32Array(N), dapple = new Uint8Array(N), snowN = new Float32Array(N);
+  const bm = new Uint8Array(N), bTop = new Uint8Array(N);
+  const canB = new Float32Array(W), tlTop = new Float32Array(W), shoreRow = new Int16Array(W);
+  const HOLES = [[25,130,40],[140,95,34],[545,4,24],[420,0,16]];
+
+  for (let x = 0; x < W; x++) {
+    const px = (x + .5) * PXW;
+    let b = canopyBot(px);
+    b += (fbm(x * .18, 3.3, 21) - .5) * 16;
+    canB[x] = b / PXW;
+    tlTop[x] = .418 + (fbm(x * .09, 1.7, 22) - .5) * .05 + (vn(x * .3, 9.1, 23) - .5) * .012;
+    // shore: grass tufts poke 1-3 dots into the water, with gaps between them
+    shoreRow[x] = Math.round(.727 * H) - (hash(x, 1, 24) < .5 ? 1 : 0) - (hash(x, 2, 24) < .3 ? 1 : 0) - (vn(x * .35, 4.2, 26) > .6 ? 1 : 0);
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, u = (x + .5) / W, v = (y + .5) / H, px = (x + .5) * PXW, py = (y + .5) * PXW;
+    R1[i] = hash(x, y, 1); R2[i] = hash(x, y, 2); R3[i] = hash(x, y, 3); R4[i] = hash(x, y, 4);
+    // foliage shading: big soft clumps, light from the upper left
+    // sunlit willow area on the left
+    const sunL = Math.exp(-(((px - 95) / 120) ** 2 + ((py - 290) / 85) ** 2));
+    sunGlow[i] = sunL;
+    // foliage masses like broad brush strokes from upper left to lower right
+    // large, cloud-like clumps (about twice the earlier size)
+    const cl = (a, b) => .55 * fbm(a * .042, b * .05, 11) + .45 * fbm((a * .8 + b * .55) * .04, (-a * .55 + b * .8) * .09, 13);
+    canS[i] = clamp((cl(x, y) - .4) * 2.2 + .12 * (1 - u) - .2 * clamp(v * 2.8) + .02 + .32 * sunL
+      + .3 * Math.exp(-(((px - 90) / 160) ** 2 + ((py - 105) / 75) ** 2)));      // sunlit leaves at the upper left
+    // the clump edge facing the light is bright, the back is shaded
+    canE[i] = (cl(x - .8, y - 2) - cl(x + .8, y + 2)) * 3.2;   // light from above: clump tops bright, undersides shaded
+    let hv = 0;
+    for (const [hx, hy, hr] of HOLES) hv = Math.max(hv, 1 - Math.hypot(px - hx, py - hy) / hr);
+    hv += (fbm(x * .2, y * .2, 12) - .5) * .7;
+    holeV[i] = hv;
+    leafN[i] = vn(x * .45, y * .45, 25);
+    thinR[i] = .55 * R3[i] + .45 * fbm(x * .12, y * .12, 14);
+    grassN[i] = fbm(x * .22, y * .4, 15);
+    // shadow on the meadow: a large irregular patch in the middle, a lit strip along the shore
+    const ex = (u - .5) / .4, ey = (v - .88) / .15;
+    let d = ex * ex + ey * ey + (fbm(x * .085, y * .12, 16) - .5) * 1.8 + (vn(x * .3, y * .4, 19) - .5) * .18;   // soft edges, not lacy
+    d -= .55 * sm(.74, .84, u) * sm(.72, .8, v) * (1 - sm(.84, .92, v));   // trunk base
+    d += 1.2 * (1 - sm(.735, .77, v));                                     // shore strip
+    shadowD[i] = d;
+    dapple[i] = fbm(x * .23, y * .3, 17) > .74 ? 1 : 0;
+    bladeN[i] = .6 * vn(x * .9, y * .2, 27) + .4 * vn(x * 1.7, y * .35, 28);
+    // dark shadow wrapping the trunk base; present in every season, leaves or not
+    baseAO[i] = Math.exp(-(((px - 655) / 90) ** 2 + ((py - 695) / 30) ** 2));
+    snowN[i] = clamp(fbm(x * .07, y * .09, 18) * .75 + .25 * R1[i] - .25 * sm(.75, 1, v) + .1);
+  }
+
+  // branches
+  function disc(cx, cy, r) {
+    const x0 = Math.floor(cx - r), x1 = Math.floor(cx + r), y0 = Math.floor(cy - r), y1 = Math.floor(cy + r);
+    for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) {
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+      if ((xx + .5 - cx) ** 2 + (yy + .5 - cy) ** 2 <= r * r + .2) bm[yy * W + xx] = 1;
+    }
+    if (cx >= 0 && cy >= 0 && cx < W && cy < H) bm[Math.floor(cy) * W + Math.floor(cx)] = 1;
+  }
+  function stroke(pts, r0, r1) {
+    let total = 0; for (let k = 1; k < pts.length; k++) total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    let acc = 0;
+    for (let k = 1; k < pts.length; k++) {
+      const a = pts[k - 1], b = pts[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let s = 0; s <= L; s += 1.2) {
+        const f = (acc + s) / total;
+        disc(gp(a[0] + (b[0] - a[0]) * s / L), gp(a[1] + (b[1] - a[1]) * s / L), gp(mix(r0, r1, f)));
+      }
+      acc += L;
+    }
+  }
+  stroke(UPPER, 4.5, 10);
+  stroke(LOWER, 5.5, 12);
+  for (const tw of TWIGS) {
+    stroke(tw, 1.8, 1.2);
+    for (let q = 0; q < 2; q++) {           // small side shoots
+      const k = 1 + Math.floor(rand() * (tw.length - 1)), p = tw[k - 1], n = tw[k], f = rand();
+      let x = mix(p[0], n[0], f), y = mix(p[1], n[1], f), a = Math.atan2(n[1] - p[1], n[0] - p[0]) + (rand() < .5 ? -.8 : .8);
+      const pts = [[x, y]]; const len = 12 + rand() * 22;
+      for (let s = 0; s < len; s += 6) { x += Math.cos(a) * 6; y += Math.sin(a) * 6; a += (rand() - .5) * .4; pts.push([x, y]); }
+      stroke(pts, 1.4, 1.0);
+    }
+  }
+  for (let i = W; i < N; i++) bTop[i] = bm[i] && !bm[i - W] ? 1 : 0;
+
+  // willow fronds
+  const strands = [];
+  const addStrand = (px, top, bot, leafTop = top) => strands.push({ x: gp(px), y0: gp(top), y1: gp(bot), yl: gp(leafTop), ph: rand() * 6.28, id: strands.length, win: rand() < .7 });
+  // the leafy part starts below the foliage mass; in winter the bare frond still hangs from the branch
+  const leafTopAt = px => canB[Math.min(W - 1, Math.floor(gp(px)))] * PXW;
+  // left: sparse bunches with the lake showing between them (~2 dots apart)
+  for (let k = 0; k < 26; k++) {
+    const px = 8 + k * 11 + (rand() - .5) * 5;
+    const top = Math.max(arcY(px) + 4, 150), bot = px < 150 ? 470 + rand() * 100 : 420 + rand() * 120;
+    addStrand(px, top, bot, Math.max(top, leafTopAt(px) - 14 + rand() * 10));
+  }
+  // right: short tips hanging from the mass edge in front of the trunk
+  for (let k = 0; k < 10; k++) { const px = 505 + k * 13 + (rand() - .5) * 6; const top = arcY(px) + 3, lt = Math.max(top, leafTopAt(px) - 6); addStrand(px, top, lt + 30 + rand() * 80, lt); }
+  // top of the arch: a few short tassels
+  for (let k = 0; k < 5; k++) { const px = 335 + k * 34 + rand() * 10; const top = arcY(px) + 4, lt = Math.max(top, leafTopAt(px) - 4); addStrand(px, top, lt + 8 + rand() * 28, lt); }
+
+  // ================= colour tables =================
+  const RAMP_G = lut([[0,[6,20,6]],[.3,[28,60,12]],[.55,[92,138,22]],[.78,[176,206,40]],[1,[234,246,120]]]);   // vivid, yellowish green
+  const RAMP_Y = lut([[0,[30,26,8]],[.3,[78,66,18]],[.55,[150,128,38]],[.78,[208,180,68]],[1,[245,225,135]]]);
+  const RAMP_O = lut([[0,[42,12,5]],[.3,[105,32,10]],[.55,[200,72,18]],[.78,[242,128,34]],[1,[255,196,100]]]);
+  function leafCol(s, h, o) {   // s: shade 0..1, h: season tint 0 (green)..1 (orange)
+    const k = Math.round(clamp(s) * 63) * 3;
+    let A, B, f;
+    if (h < .5) { A = RAMP_G; B = RAMP_Y; f = h * 2; } else { A = RAMP_Y; B = RAMP_O; f = (h - .5) * 2; }
+    o[0] = mix(A[k], B[k], f); o[1] = mix(A[k + 1], B[k + 1], f); o[2] = mix(A[k + 2], B[k + 2], f); return o;
+  }
+
+  // season palettes [summer, autumn (warm), winter]
+  const PAL = {
+    hazeTop: [[86,116,102],[132,118,68],[134,144,158]], hazeBot: [[50,80,70],[90,84,46],[86,94,106]],
+    skyTop: [[150,192,176],[150,192,176],[192,202,220]], skyBot: [[126,172,158],[130,176,160],[160,172,194]],
+    tree: [[12,34,28],[22,42,12],[30,38,50]], treeL: [[40,66,56],[48,70,36],[56,66,78]],
+    band: [[32,62,54],[48,62,30],[52,62,82]], bandL: [[70,104,92],[96,94,62],[92,106,124]],
+    wTop: [[30,116,126],[36,110,120],[74,90,112]], wBot: [[20,88,100],[24,82,96],[50,64,86]]
+  };
+  const cur = {}; for (const k in PAL) cur[k] = [0, 0, 0];
+  const tmpA = [0, 0, 0], tmpB = [0, 0, 0], tmpC = [0, 0, 0];
+
+  function season(T) {
+    const t = ((T % LOOP) + LOOP) % LOOP, early = t < 16;
+    return {
+      t,
+      hue: early ? sm(5.3, 7.0, t) : 0,
+      leaf: early ? 1 - sm(9.6, 13.5, t) : sm(19.0, 20.4, t),
+      gy: early ? sm(5.5, 7.0, t) : 0,
+      gg: early ? sm(10.5, 13.0, t) : 0,
+      snow: sm(13.6, 15.6, t) * (1 - sm(19.0, 20.1, t)),
+      wint: sm(12.8, 14.5, t) * (1 - sm(19.2, 20.2, t)),
+      warm: sm(5.5, 7.0, t) * (1 - sm(11.5, 13.2, t)),
+      fall: sm(7.3, 9.0, t) * (1 - sm(12.6, 13.6, t)),
+      flakes: sm(13.4, 14.4, t) * (1 - sm(18.8, 19.6, t)),
+      litter: sm(10, 12.5, t) * (1 - sm(14.6, 16.2, t)),
+      name: t < 6 ? 'summer' : t < 13.6 ? 'autumn' : t < 19.6 ? 'winter' : 'summer'
+    };
+  }
+
+  // ================= canvas =================
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const lo = document.createElement('canvas'); lo.width = W; lo.height = H;
+  const lctx = lo.getContext('2d'), img = lctx.createImageData(W, H), px = img.data;
+  const hiC = document.createElement('canvas'); hiC.width = W; hiC.height = H;   // only bright spots glow
+  const hctx = hiC.getContext('2d'), himg = hctx.createImageData(W, H), hpx = himg.data;
+  const buf = new Float32Array(N * 3);
+  const bgc = new Float32Array(N * 3);   // background colours only (the lake reflection reads from here)
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(b => (b + .5) / 16);
+  const q32 = c => (Math.min(31, Math.max(0, Math.floor(c * .1255))) + .5) * 7.97;   // 32 levels per channel
+  const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock');
+  const cornerEl = document.getElementById('corner'), volEl = document.getElementById('vol');
+  let mask = null, C = 5;
+
+  function build() {
+    const dpr = window.devicePixelRatio || 1;
+    C = Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
+    cv.width = W * C; cv.height = H * C;
+    const cssW = W * C / dpr;
+    cv.style.width = cssW + 'px'; cv.style.height = H * C / dpr + 'px';
+    hudEl.style.fontSize = clockEl.style.fontSize = cornerEl.style.fontSize = volEl.style.fontSize = document.getElementById('back').style.fontSize = Math.max(9, cssW * .0185) + 'px';
+    mask = document.createElement('canvas'); mask.width = W * C; mask.height = H * C;
+    const m = mask.getContext('2d'); m.fillStyle = '#000'; m.fillRect(0, 0, mask.width, mask.height);
+    const sp = document.createElement('canvas'); sp.width = sp.height = C;
+    const s = sp.getContext('2d'), r = C / 2, gr = s.createRadialGradient(r, r, 0, r, r, r);
+    gr.addColorStop(0, '#fff'); gr.addColorStop(.62, '#f2f2f2'); gr.addColorStop(.86, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    s.fillStyle = gr; s.fillRect(0, 0, C, C);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) m.drawImage(sp, x * C, y * C);
+  }
+  addEventListener('resize', build); build();
+
+  // ================= particles =================
+  const leaves = [];
+  let sparkles = 0, swingDeg = 0, flakesSeen = 0;
+  // snow: a fixed set of flakes, positions computed straight from time; all fall at the same speed, near (big) ones are 2×2
+  const FLAKES = Array.from({ length: 80 }, () => ({ x: rand() * W, y: rand() * (H + 10), amp: .6 + rand() * 2.2, k: .6 + rand() * 1.4, ph: rand() * 6.28, big: rand() < .2 }));
+  const SNOW_V = 9.4;   // rows/s
+
+  // leaves: break off the branches, swing as they fall, float on the water or rest on the grass, then fade
+  function spawnLeaf(S) {
+    const x0 = Math.random() * W * .84, cx = Math.floor(x0);
+    const y0 = Math.random() * Math.max(4, canB[cx] - 2) + (x0 < 45 ? Math.random() * 30 : 0);
+    let land = Math.max(y0 + 8, 90 + Math.random() * (H - 93));
+    land = Math.min(land, H - 2);
+    const autumn = S.hue > .35;
+    const h = autumn ? .55 + Math.random() * .45 : S.hue * Math.random();
+    leafCol(.5 + Math.random() * .45, h, tmpC);
+    leaves.push({ x0, y0, land, age: 0, fall: 2.4 + Math.random() * 2.2, rest: 2.5 + Math.random() * 2.5,
+      amp: 1.2 + Math.random() * 2.3, turns: .8 + Math.random() * 1.6, ph: Math.random() * 6.28, drift: 1.5 + Math.random() * 6,
+      col: [tmpC[0], tmpC[1], tmpC[2]], x: x0, y: y0, flat: true, water: false, alpha: 1 });
+  }
+  function step(dt, S) {
+    const t = S.t;
+    const rate = S.leaf > .5 && S.hue < .35 && S.wint < .1 ? .95 : 0;                 // summer: a green leaf now and then
+    const aut = sm(6.0, 7.6, t) * (1 - sm(11.0, 12.6, t)) * (t < 16 ? 1 : 0) * 13.5;  // autumn: a steady shower
+    let n = (rate + aut) * dt; while (n > 0) { if (Math.random() < n) spawnLeaf(S); n -= 1; }
+    for (let i = leaves.length - 1; i >= 0; i--) {
+      const l = leaves[i]; l.age += dt;
+      if (l.age < l.fall) {
+        const s = l.age / l.fall, w = 6.2832 * l.turns * s + l.ph;
+        l.x = l.x0 + l.amp * Math.sin(w) + l.drift * s;
+        l.y = l.y0 + (l.land - l.y0) * s;
+        l.flat = Math.cos(w) > -.2;
+        l.alpha = 1;
+      } else {
+        const r = l.age - l.fall, xi = Math.floor(l.x);
+        if (r < dt * 1.5) l.water = xi >= 0 && xi < W && l.land < shoreRow[xi];
+        if (l.water) { l.x += .7 * dt; l.y = l.land + .3 * Math.sin(l.age * 2 + l.ph); }
+        l.flat = true;
+        l.alpha = clamp((l.rest - r) / .8) * (1 - S.wint);
+        if (r > l.rest || l.x > W) { leaves.splice(i, 1); continue; }
+      }
+    }
+  }
+
+  function put(x, y, c0, c1, c2, a) {
+    x = Math.floor(x); y = Math.floor(y);
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const k = (y * W + x) * 3;
+    buf[k] += (c0 - buf[k]) * a; buf[k + 1] += (c1 - buf[k + 1]) * a; buf[k + 2] += (c2 - buf[k + 2]) * a;
+  }
+  function line(x0, y0, x1, y1, fn) {
+    const n = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))) + 1;
+    for (let i = 0; i <= n; i++) fn(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, i / n);
+  }
+
+  // fish jumps (px): start time, exit and dive points, apex height
+  const JUMPS = [
+    { t0: 1.55, x0: 272, y0: 535, x1: 352, y1: 536, h: 58, seed: 1 },
+    { t0: 9.35, x0: 100, y0: 560, x1: 190, y1: 565, h: 55, seed: 2 }
+  ];
+  const JDUR = .8;
+  const inWater = (X, Y) => { const xi = Math.floor(X), yi = Math.floor(Y); return xi >= 0 && xi < W && yi > H * .54 && yi < shoreRow[xi]; };
+  function ripple(cx, cy, u) {
+    const r = 1 + 7 * Math.sqrt(u), ry = r * .4, n = Math.ceil(r * 10);
+    for (let j = 0; j < n; j++) {
+      const a = j / n * 6.2832, X = cx + r * Math.cos(a), Y = cy + ry * Math.sin(a);
+      if (inWater(X, Y)) put(X, Y, 205, 238, 230, (1 - u) * .7);
+    }
+  }
+  function splash(cx, cy, a, seed) {
+    for (let j = 0; j < 9; j++) {
+      const vx = (hash(j, seed, 51) - .5) * 16, vy = -(5 + hash(j, seed, 52) * 11);
+      const X = cx + vx * a, Y = cy + vy * a + 32 * a * a;
+      if (Y <= cy + .5) put(X, Y, 232, 250, 246, 1 - a / .7);
+    }
+  }
+  function fish(J, t) {
+    const age = t - J.t0;
+    if (age < -.05 || age > JDUR + 1.6) return;
+    const ax = gp(J.x0), ay = gp(J.y0), bx = gp(J.x1), by = gp(J.y1), hh = gp(J.h);
+    for (const [at, sx, sy] of [[0, ax, ay], [JDUR, bx, by]]) {
+      const a = age - at;
+      if (a >= 0 && a < 1.5) ripple(sx, sy, a / 1.5);
+      if (a >= 0 && a < .7) splash(sx, sy, a, J.seed * 10 + at * 10);
+    }
+    if (age < 0 || age > JDUR) return;
+    const s = age / JDUR;
+    const x = mix(ax, bx, s), y = mix(ay, by, s) - 4 * hh * s * (1 - s);
+    // the body turns a bit more than the path: nose up on the way out, nose down on the dive
+    const ang = clamp(Math.atan2((by - ay) - 4 * hh * (1 - 2 * s), bx - ax) * 1.35 + (s - .5) * .9, -1.35, 1.35);
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    const nx = -dy, ny = dx;                       // belly side
+    for (let k = -4; k <= 2; k++) {
+      const X = x + dx * (k + .5), Y = y + dy * (k + .5);
+      if (k === -4) { put(X - nx * .9, Y - ny * .9, 16, 34, 40, 1); put(X + nx * .9, Y + ny * .9, 16, 34, 40, 1); continue; }   // tail
+      put(X - nx * .5, Y - ny * .5, 10, 26, 32, 1);
+      if (k >= -3) put(X + nx * .6, Y + ny * .6, k === 2 ? 20 : 44, k === 2 ? 40 : 76, k === 2 ? 44 : 78, 1);
+    }
+  }
+
+  // butterfly: flies left to right over the meadow in summer (path measured on the dot grid)
+  const BF = [[.6,18,142],[1.2,30,140],[1.9,40,133],[2.3,51,130],[2.8,69,134],[3.3,87,135],[3.7,96,139.5],[4.0,101,144.5],[4.4,106,142.5],[4.8,113,140],[5.1,121,137],[5.5,134,136.5],[5.8,142,135]];
+  function butterfly(t) {
+    if (t < BF[0][0] || t > BF[BF.length - 1][0]) return;
+    let k = 0; while (BF[k + 1][0] < t) k++;
+    const a = BF[k], b = BF[k + 1], f = sm(0, 1, (t - a[0]) / (b[0] - a[0]));
+    const x = Math.round(mix(a[1], b[1], f)), y = Math.round(mix(a[2], b[2], f) + .6 * Math.sin(t * 11));
+    if (Math.sin(t * 6.2832 * 4.5) > 0) {          // wings open
+      for (const [X, Y] of [[x - 1, y], [x + 1, y], [x - 1, y + 1], [x + 1, y + 1]]) put(X, Y, 238, 240, 214, 1);
+      put(x, y, 120, 110, 80, .8);
+    } else { put(x, y, 238, 240, 214, 1); put(x, y + 1, 220, 224, 196, 1); }
+  }
+
+  // breeze: leaves and their shadows sway with it (grid cells)
+  const wind = T => .8 * Math.sin(T * .95) + .5 * Math.sin(T * 2.2 + 1);
+  // light beams fan out from the sun at the upper left
+  const SUNX = gp(150), SUNY = gp(-150);
+  // reflection of the far shore in the water: wobbles with the waves, fades further down
+  function mirror(x, y, T, FAR, o) {
+    const d = y - FAR, k = .55 * (1 - sm(0, 12, d));
+    if (k <= 0) return 0;
+    const wob = 1.2 * Math.sin(y * .9 + T * 2.6) + .8 * Math.sin(y * .41 - T * 1.7);
+    const sy = clamp(FAR - 1 - Math.round(d * 1.3), 0, FAR - 1), sx = clamp(x + Math.round(wob), 0, W - 1), j = (sy * W + sx) * 3;
+    o[0] = bgc[j] * .8; o[1] = bgc[j + 1] * .8; o[2] = bgc[j + 2] * .8;
+    return k;
+  }
+
+  // ================= scene =================
+  function render(T, S) {
+    const { hue, leaf, gy, gg, snow, wint, warm, litter } = S;
+    for (const k in PAL) { const e = PAL[k]; lerpArr(lerpArr(e[0], e[1], warm, tmpA), e[2], wint, cur[k]); }
+    const sun = clamp(1 - .3 * warm - .9 * wint - .35 * (1 - leaf) * (1 - wint));
+    const wd = wind(T), FAR = Math.round(.47 * H);
+    sparkles = 0;
+
+    for (let y = 0; y < H; y++) {
+      const v = (y + .5) / H;
+      for (let x = 0; x < W; x++) {
+        const i = y * W + x, u = (x + .5) / W;
+        let r, g, b, bg = true;
+
+        // ---- background ----
+        if (v < tlTop[x]) {                                   // haze / sky
+          const f = clamp((v - .18) / .24);
+          r = mix(cur.hazeTop[0], cur.hazeBot[0], f); g = mix(cur.hazeTop[1], cur.hazeBot[1], f); b = mix(cur.hazeTop[2], cur.hazeBot[2], f);
+          const m = (fbm(x * .1, y * .1, 31) - .5) * 26; r += m; g += m; b += m;
+        } else if (v < .47) {                                 // far-shore trees
+          const k = clamp(fbm(x * .16, y * .3, 32) * 1.5 - .35);
+          r = mix(cur.tree[0], cur.treeL[0], k); g = mix(cur.tree[1], cur.treeL[1], k); b = mix(cur.tree[2], cur.treeL[2], k);
+          if (wint > .2 && R4[i] > .82) { const a = wint * .8; r = mix(r, 200, a); g = mix(g, 210, a); b = mix(b, 228, a); }
+        } else if (v < .535) {                                // distant hazy water strip
+          const k = clamp(.5 + .5 * Math.sin(y * 1.6 + 1) * .6 + (vn(x * .08 - T * .2, y * .9, 33) - .5) * .9);
+          r = mix(cur.band[0], cur.bandL[0], k); g = mix(cur.band[1], cur.bandL[1], k); b = mix(cur.band[2], cur.bandL[2], k);
+          const mk = mirror(x, y, T, FAR, tmpB); if (mk) { r = mix(r, tmpB[0], mk); g = mix(g, tmpB[1], mk); b = mix(b, tmpB[2], mk); }
+          if (wint > .2 && R4[i] > .86 && Math.sin(T * 3 + R1[i] * 40) > .3) { r = mix(r, 220, wint); g = mix(g, 228, wint); b = mix(b, 240, wint); }
+        } else if (y < shoreRow[x]) {                         // lake
+          const tt = (v - .535) / .19;
+          r = mix(cur.wTop[0], cur.wBot[0], tt); g = mix(cur.wTop[1], cur.wBot[1], tt); b = mix(cur.wTop[2], cur.wBot[2], tt);
+          const mk = mirror(x, y, T, FAR, tmpB); if (mk) { r = mix(r, tmpB[0], mk); g = mix(g, tmpB[1], mk); b = mix(b, tmpB[2], mk); }
+          const dk = 1 - .3 * sm(.45, .85, u) * tt;
+          const rp = .9 + .14 * Math.sin(y * 1.9 + 2 * Math.sin(x * .13 + T * .7) - T * 1.3) + (vn(x * .25 + T * .3, y * .8, 34) - .5) * .12;
+          r *= dk * rp; g *= dk * rp; b *= dk * rp;
+          const gx = (u - .3) / .14, gyy = (v - .64) / .055;
+          const G = Math.exp(-(gx * gx + gyy * gyy)) * sun * (.35 + 1.3 * R2[i] * (.6 + .4 * Math.sin(T * 3 + R1[i] * 20)));
+          const G2 = Math.exp(-(((u - .62) / .08) ** 2 + ((v - .6) / .03) ** 2)) * sun * .35;
+          r += (G * 175 + G2 * 60); g += (G * 160 + G2 * 70); b += (G * 125 + G2 * 60);
+          // sparkles
+          const dens = (.1 + .75 * G + .3 * G2) * (1 - .85 * wint) + .02;
+          if (R3[i] < dens) {
+            const tw = Math.pow(Math.max(0, Math.sin(T * (2.2 + R2[i] * 3.5) + R1[i] * 31)), 6);
+            if (tw > .15) { const a = clamp(tw * 1.2); r = mix(r, 235, a); g = mix(g, 252, a); b = mix(b, 246, a); if (tw > .4) sparkles++; }
+          }
+          if (litter > 0 && wint < .3 && R4[i] < litter * .025) { r = 225; g = 120; b = 40; }
+        } else {                                              // meadow
+          bg = false;
+          // vertical tufts instead of per-dot noise; tips near the shore catch the sun
+          const sb = 1 - sm(0, 5, y - shoreRow[x]);
+          const n = clamp(grassN[i] * .9 - .02 + (bladeN[i] - .5) * .7 + (R1[i] - .5) * .14 + .22 * sb);
+          // sunlit grass
+          let lr = mix(88, 190, n), lg = mix(132, 218, n), lb = mix(22, 72, n);
+          lr = mix(lr, mix(150, 235, n), gy); lg = mix(lg, mix(132, 205, n), gy); lb = mix(lb, mix(30, 82, n), gy);
+          lr = mix(lr, mix(170, 250, n), gg); lg = mix(lg, mix(128, 210, n), gg); lb = mix(lb, mix(32, 86, n), gg);
+          // shaded grass
+          let dr = mix(10, 40, n), dg = mix(28, 66, n), db = mix(6, 26, n);
+          dr = mix(dr, mix(36, 72, n), gy); dg = mix(dg, mix(40, 68, n), gy); db = mix(db, mix(12, 30, n), gy);
+          dr = mix(dr, mix(58, 92, n), gg); dg = mix(dg, mix(52, 80, n), gg); db = mix(db, mix(18, 34, n), gg);
+          const thr = leaf > .02 ? .08 + .92 * Math.pow(leaf, 1.6) : -1;
+          let k = sm(thr, thr - .22, shadowD[i]);
+          if (dapple[y * W + clamp(x + Math.round(wd * 1.5), 0, W - 1)]) k *= .45;   // sun flecks drift with the breeze
+          const tx = .9 + .2 * R2[i];
+          r = mix(lr * tx, dr, k); g = mix(lg * tx, dg, k); b = mix(lb * tx, db, k);
+          if (litter > 0 && R4[i] < litter * .26) { const c = R2[i]; r = mix(205, 95, c); g = mix(100, 55, c); b = mix(25, 18, c); }
+          // snow
+          if (snowN[i] < snow * 1.2) {
+            const a = clamp((snow * 1.2 - snowN[i]) * 8);
+            let sr = mix(198, 242, R1[i]), sg = mix(210, 247, R1[i]), sb = mix(226, 255, R1[i]);
+            if (shadowD[i] < .18) { sr -= 22; sg -= 18; sb -= 6; }
+            if (R2[i] > .975) { sr = sg = sb = 255; }
+            r = mix(r, sr, a); g = mix(g, sg, a); b = mix(b, sb, a);
+          }
+          const ao = 1 - .6 * baseAO[i]; r *= ao; g *= ao; b *= ao;
+        }
+
+        { const j = i * 3; bgc[j] = r; bgc[j + 1] = g; bgc[j + 2] = b; }
+
+        // ---- sun beams ----
+        if (bg && sun > .03 && v > .17 && v < .8) {
+          const P = Math.atan2(y - SUNY, x - SUNX) * 90;
+          const f = sm(.5, .85, vn(P * .1 + T * .035, 3.7, 35)) * sm(.18, .27, v) * (1 - sm(.6, .8, v)) * sun * (v < .47 ? .8 : .5);
+          r += 75 * f; g += 82 * f; b += 66 * f;
+        }
+
+        // ---- trunk ----
+        const tl = trunkL(v);
+        // the base edge is not straight; in the last few rows grass tufts spill in front of the trunk
+        const tBase = .797 + .016 * vn(x * .45, 7.7, 38);
+        if (u > tl && v < tBase && !(v > tBase - .03 && bladeN[i] > 1.05 - .9 * sm(tBase - .03, tBase, v))) {
+          // near-black brown: vertical bark fibres, deep furrows, a thin lit strip on the left
+          const bk = Math.pow(vn(x * .9, y * .1, 36), 1.4), fur = vn(x * 1.7 + 3, y * .06, 37);
+          let tr = mix(6, 30, bk), tg = mix(4, 20, bk), tb = mix(3, 14, bk);
+          if (fur < .3) { tr *= .55; tg *= .55; tb *= .55; }
+          const rim = (1 - sm(0, 3 / W, u - tl)) * (.45 + .55 * sun);
+          tr += 32 * rim; tg += 24 * rim; tb += 18 * rim;
+          const dk = 1 - .4 * sm(.5, .8, v); tr *= dk; tg *= dk; tb *= dk;   // shaded toward the base
+          r = tr; g = tg; b = tb;
+          if (wint > .3 && snowN[i] < snow * .5 && u - tl < 2 / W) { r = mix(r, 210, .5); g = mix(g, 218, .5); b = mix(b, 232, .5); }
+        }
+
+        // ---- leaves / branches ----
+        const inCanopy = y < canB[x];
+        const leafHere = inCanopy && thinR[i] < leaf && !(bm[i] && R2[i] < .55 * hue);   // branches show through as leaves turn
+        if (inCanopy && !leafHere) {                          // sky where there are no leaves
+          if (!(u > tl)) {
+            const f = clamp(v / .35);
+            r = mix(cur.skyTop[0], cur.skyBot[0], f); g = mix(cur.skyTop[1], cur.skyBot[1], f); b = mix(cur.skyTop[2], cur.skyBot[2], f);
+            const m = (R1[i] - .5) * 18 + (fbm(x * .15, y * .15, 26) - .5) * 40 * (1 - wint);
+            const sg2 = Math.exp(-(((u - .2) / .2) ** 2 + ((v - .14) / .1) ** 2)) * 30 * (1 - wint);
+            r += m + sg2; g += m + sg2; b += m + sg2 * .8;
+          }
+        }
+        if (bm[i] && !leafHere) {
+          const c = R1[i] * .7;
+          r = mix(24, 56, c); g = mix(17, 40, c); b = mix(12, 28, c);
+          if (bTop[i] && wint > .3 && R2[i] > .35) { const a = .65 * wint; r = mix(r, 205, a); g = mix(g, 214, a); b = mix(b, 230, a); }
+        }
+        if (leafHere) {
+          const j = y * W + clamp(x + Math.round(wd * 1.5 * (.6 + .4 * Math.sin(y * .15 + x * .05))), 0, W - 1);   // clumps swaying in the breeze
+          const hv = holeV[j];
+          if (hv > .45 && R3[i] > .2) {                       // sky between the leaves
+            const a = clamp((hv - .45) * 2.5);
+            r = mix(100, 180, a); g = mix(140, 214, a); b = mix(125, 200, a);
+          } else {
+            let s = canS[j] + canE[j] * .5 + (R1[i] - .5) * .38 + (leafN[j] - .5) * .26 + clamp((hv - .1) * 1.6) * .45;
+            if (hash(x, y, Math.floor(T * 5 + R2[i] * 5)) > .965) s += .3;   // leaves turning to the sun flicker
+            s -= .3 * (1 - sm(0, 7, canB[x] - y)) * (1 - sunGlow[i]);   // underside of the mass in shadow (except the sunlit left clump)
+            s = .05 + .93 * clamp((s - .5) * 1.3 + .5);   // dark shade, bright clumps: high contrast
+            const h = clamp(hue * 1.6 - R2[i] * .6);
+            leafCol(s, h, tmpC);
+            r = tmpC[0]; g = tmpC[1]; b = tmpC[2];   // no greying: saturated leaves
+            if (R4[i] > .998 - .03 * hue) { const tw = .5 + .5 * Math.sin(T * 2 + R1[i] * 50); r = mix(r, 205, tw); g = mix(g, 235, tw); b = mix(b, 225, tw); }
+          }
+        }
+
+        const k3 = i * 3; buf[k3] = r; buf[k3 + 1] = g; buf[k3 + 2] = b;
+      }
+    }
+
+    // ---- willow fronds ----
+    for (const s of strands) {
+      const n = s.y1 - s.y0;
+      for (let j = 0; j < n; j++) {
+        const f = j / n, yy = s.y0 + j;
+        const xx = s.x + Math.sin(T * 1.1 + s.ph + j * .06) * Math.pow(f, 1.5) * 1.3;
+        const h1 = hash(s.id, j, 41), h2 = hash(s.id, j, 42), h3 = hash(s.id, j, 43);
+        if (yy >= s.yl && h3 < leaf && h1 < .74) {
+          const gi = Math.floor(yy) * W + Math.floor(xx), sg = gi >= 0 && gi < N ? sunGlow[gi] : 0;
+          const sh = .5 + .42 * h2 - .22 * f + .15 * sg, hh = clamp(hue * 1.6 - h1 * .6);
+          leafCol(sh, hh, tmpC); put(xx, yy, tmpC[0], tmpC[1], tmpC[2], 1);
+          // dense at the top, thinning toward the tip
+          if (h2 < .32 + .35 * clamp(1 - (yy - s.yl) / (s.y1 - s.yl))) { leafCol(sh - .2, hh, tmpC); put(xx + 1, yy, tmpC[0], tmpC[1], tmpC[2], .9); }
+        } else if (s.win && h1 < .78 && f < .97) {
+          const c = .6 + .5 * h2; put(xx, yy, 112 * c, 92 * c, 60 * c, .95 * (yy < s.yl ? 1 - leaf : 1));   // the upper part stays hidden behind the foliage while leaves are on
+        }
+      }
+    }
+
+    // ---- sun glint (rope knot) ----
+    const glow = clamp(1 - wint) * (.35 + .65 * leaf) * (1 - .4 * warm);
+    if (glow > .02) {
+      const cx = gp(372), cy = gp(178);
+      for (let yy = -3; yy <= 3; yy++) for (let xx = -5; xx <= 5; xx++) {
+        const d = Math.exp(-(xx * xx / 9 + yy * yy / 2.5));
+        put(cx + xx, cy + yy, 238, 246, 236, d * glow);
+      }
+    }
+
+    // ---- swing ----
+    const th = (4.5 + 1.0 * Math.sin(T * .5)) * Math.sin(2 * Math.PI * T / 4.2 + .075) * Math.PI / 180;
+    swingDeg = th * 180 / Math.PI;
+    // pendulum: ropes pivot at the top knot, the seat stays level and traces an arc (rising slightly at the ends)
+    const L = 594 - 200, shift = L * Math.sin(th), lift = L * (1 - Math.cos(th));
+    const rot = (qx, qy) => { const f = Math.min(1, (qy - 200) / L); return [gp(qx + shift * f), gp(qy - lift * f)]; };
+    const ropeCol = (X, Y, f) => { const c = .85 + .3 * hash(Math.floor(Y), 0, 44); put(X, Y, 196 * c, 170 * c, 124 * c, .95); };
+    for (const [tx, ty, bx] of [[372, 192, 375], [490, 204, 491]]) {
+      // each rope splits near the bottom and ties to two corners of the seat (inverted V)
+      const a = [gp(tx), gp(ty)], apex = rot(bx, 568); line(a[0], a[1], apex[0], apex[1], ropeCol);
+      for (const sd of [-9, 9]) { const e = rot(bx + sd, 595); line(apex[0], apex[1], e[0], e[1], ropeCol); }
+    }
+    const SL = 364, SR = 504;
+    const s1 = rot(SL, 597), s2 = rot(SR, 597), s3 = rot(SL, 602), s4 = rot(SR, 602), s5 = rot(SL + 4, 608), s6 = rot(SR - 4, 608);
+    line(s1[0], s1[1], s2[0], s2[1], (X, Y) => put(X, Y, 206, 184, 140, 1));
+    line(s3[0], s3[1], s4[0], s4[1], (X, Y) => { const c = (Math.floor(X) & 1) ? 1 : .74; put(X, Y, 150 * c, 120 * c, 84 * c, 1); });
+    line(s5[0], s5[1], s6[0], s6[1], (X, Y) => put(X, Y, 84, 64, 44, .9));
+    if (snow > .4) line(s1[0], s1[1] - 1, s2[0], s2[1] - 1, (X, Y) => put(X, Y, 236, 242, 252, (snow - .4) * 1.4));
+
+    // ---- fish: leaps out of the lake in an arc, splashing as it leaves and dives ----
+    for (const J of JUMPS) fish(J, S.t);
+
+    // ---- butterfly ----
+    butterfly(S.t);
+
+    // ---- falling leaves and snow ----
+    for (const l of leaves) {
+      if (l.alpha <= 0) continue;
+      const k = l.water ? .8 : 1, c = l.col;
+      put(l.x, l.y, c[0] * k, c[1] * k, c[2] * k, l.alpha);
+      if (l.flat) put(l.x + 1, l.y, c[0] * k * .85, c[1] * k * .85, c[2] * k * .85, l.alpha * (l.water ? 1 : .8));
+    }
+    flakesSeen = 0;
+    if (S.flakes > .05) {
+      const a = Math.min(1, S.flakes * 1.3) * .9;            // all appear together as winter arrives and fade together as it leaves
+      for (const f of FLAKES) {
+        const x = Math.round(f.x + f.amp * Math.sin(f.k * T + f.ph)), y = Math.round((f.y + SNOW_V * T) % (H + 10) - 5);
+        for (const [dx, dy] of f.big ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[0, 0]]) put(x + dx, y + dy, 250, 252, 255, a);
+        if (x >= 0 && x < W && y >= 0 && y < H) flakesSeen++;
+      }
+    }
+
+    // ---- output ----
+    for (let i = 0; i < N; i++) {
+      const k = i * 3, o = i * 4, x = i % W, y = (i - x) / W;
+      const dd = Math.hypot((x + .5) / W - .5, ((y + .5) / H - .5) * .9);
+      const vg = 1 - .55 * Math.pow(Math.max(0, dd - .42) * 1.9, 1.4);
+      const bd = (BAYER[(y & 3) * 4 + (x & 3)] - .5) * 25.5;   // dithering with a fixed 4×4 Bayer pattern
+      const r = q32(buf[k] * vg + bd), g = q32(buf[k + 1] * vg + bd), b = q32(buf[k + 2] * vg + bd);
+      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = 255;
+      hpx[o] = (r - 95) * 1.5; hpx[o + 1] = (g - 95) * 1.5; hpx[o + 2] = (b - 95) * 1.5; hpx[o + 3] = 255;
+    }
+    lctx.putImageData(img, 0, 0);
+    hctx.putImageData(himg, 0, 0);
+  }
+
+  function draw() {
+    const w = W * C, h = H * C;
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(lo, 0, 0, w, h);
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(mask, 0, 0);
+    // dreamy glow: blurred copies over the dots
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = .55; ctx.filter = `blur(${C * .9}px)`; ctx.drawImage(lo, 0, 0, w, h);
+    ctx.globalAlpha = .6;  ctx.filter = `blur(${C * 1.4}px)`; ctx.drawImage(hiC, 0, 0, w, h);
+    ctx.globalAlpha = .4;  ctx.filter = `blur(${C * 4.5}px)`; ctx.drawImage(hiC, 0, 0, w, h);
+    ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // ================= music =================
+  // generated in code with Web Audio, no audio file: a slow, dreamy four-chord loop (pad, bass, plucked
+  // arpeggio, winter bells) through a long reverb. Browsers only allow sound after a user gesture,
+  // so it starts on the first click/key. The season changes the colour: darker and sparser in winter.
+  const MUSIC = (() => {
+    const BEAT = 60 / 64, BAR = BEAT * 4;
+    const CHORDS = [[53, 57, 60, 64], [57, 60, 64, 67], [48, 55, 59, 64], [55, 59, 62, 64]];   // Fmaj7, Am7, Cmaj7, G6 (MIDI)
+    const BASS = [41, 45, 36, 43];
+    const hz = m => 440 * 2 ** ((m - 69) / 12);
+    const mood = { bright: 1, density: .6, bell: 0 };
+    let ac = null, master, bus, arpBus, nextBar = 0, bar = 0, vol = .6;
+    const gainFor = v => v * v * .9;                         // slider → gain, closer to how loudness feels
+
+    function impulse(sec) {                                  // reverb tail: decaying stereo noise
+      const n = Math.floor(ac.sampleRate * sec), buf = ac.createBuffer(2, n, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3; }
+      return buf;
+    }
+    function voice(type, f, t, dur, peak, att, rel, cutoff, detune, dest) {
+      const o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = type; o.frequency.value = f; o.detune.value = detune;
+      lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = .4;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(peak, t + att);
+      g.gain.setValueAtTime(peak, t + Math.max(att, dur));
+      g.gain.setTargetAtTime(0, t + Math.max(att, dur), rel / 4);
+      o.connect(lp).connect(g).connect(dest);
+      o.start(t); o.stop(t + Math.max(att, dur) + rel + .1);
+    }
+    function playBar(t, n) {
+      const c = CHORDS[n % 4], cut = 500 + 1100 * mood.bright;
+      for (const m of c) for (const d of [-7, 7]) voice('sawtooth', hz(m), t, BAR + .3, .022, 1.6, 2.6, cut, d, bus);   // pad
+      voice('sine', hz(BASS[n % 4]), t, BAR * .85, .15, .06, 1.4, 300, 0, bus);                                       // bass
+      for (let k = 0; k < 8; k++) {                                                                                     // arpeggio
+        if (hash(n, k, 77) > mood.density) continue;
+        const m = c[(k * 3 + n) % 4] + 12 + (k % 4 === 3 ? 12 : 0);
+        voice('triangle', hz(m), t + k * BEAT / 2, BEAT * .7, .045, .006, 1.1, 1400 + 2200 * mood.bright, 0, arpBus);
+      }
+      if (mood.bell > .15) for (let k = 0; k < 2; k++)                                                                  // winter bells
+        voice('sine', hz(c[(n + k * 2) % 4] + 24), t + (k * 2 + hash(n, k, 78)) * BEAT, 2.4, .03 * mood.bell, .003, 3, 9000, 0, arpBus);
+    }
+    function schedule() { while (nextBar < ac.currentTime + .8) { playBar(nextBar, bar); nextBar += BAR; bar++; } }
+    function start() {
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      ac = new AudioContext();
+      master = ac.createGain(); master.gain.value = gainFor(vol);
+      const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+      const verb = ac.createConvolver(); verb.buffer = impulse(4.5);
+      const wet = ac.createGain(); wet.gain.value = .6; verb.connect(wet).connect(master);
+      bus = ac.createGain(); bus.connect(master); bus.connect(verb);
+      const echo = ac.createDelay(1), fb = ac.createGain();                               // dotted-eighth echo on the arpeggio
+      echo.delayTime.value = BEAT * .75; fb.gain.value = .32;
+      arpBus = ac.createGain(); arpBus.connect(bus); arpBus.connect(echo); echo.connect(fb).connect(echo); echo.connect(bus);
+      nextBar = ac.currentTime + .1;
+      setInterval(schedule, 100); schedule();
+    }
+    function setVol(v) { vol = v; if (ac) master.gain.setTargetAtTime(gainFor(v), ac.currentTime, .05); }
+    function setSeason(S) {
+      mood.bright = clamp(1 - .55 * S.wint - .15 * S.warm);
+      mood.density = .6 - .35 * S.wint;
+      mood.bell = S.wint;
+    }
+    return { start, setVol, setSeason, get ctx() { return ac; } };
+  })();
+  window.__music = MUSIC;
+  const volR = document.getElementById('volR');
+  volR.value = localStorage.getItem('gk-vol') ?? 60;
+  MUSIC.setVol(volR.value / 100);
+  volR.addEventListener('input', () => { MUSIC.setVol(volR.value / 100); localStorage.setItem('gk-vol', volR.value); MUSIC.start(); });
+  if (!THUMB) { addEventListener('pointerdown', MUSIC.start); addEventListener('keydown', MUSIC.start); }
+  // the hint stays until the browser actually lets the music play
+  const hintEl = document.getElementById('hint');
+  const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
+
+  // ================= loop =================
+  let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
+  let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
+  window.__seek = (s, p = false) => { tsim = s; paused = p; leaves.length = 0; };
+  window.__warm = (sec) => { for (let k = 0; k < sec * 30; k++) step(1 / 30, season(tsim - sec + k / 30)); return leaves.length; };
+  function frame(now) {
+    acc += now - last; last = now;
+    if (acc >= 32) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      const S = season(tsim);
+      step(dt, S); render(tsim, S); draw(); MUSIC.setSeason(S);
+      fpsN++;
+      if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+      hudT += dt;
+      if (hudT > .2) {
+        hudT = 0;
+        const third = S.flakes > .05 ? `flakes ${flakesSeen}` : `leaves ${leaves.length}`;
+        const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+        hudEl.textContent = pad(S.name, 10) + pad(`sparkles ${sparkles}`, 15) + pad(third, 13) + `swing ${swingDeg >= 0 ? '+' : ''}${swingDeg.toFixed(1)}°`;
+        clockEl.textContent = '● t ' + S.t.toFixed(2).padStart(5, '0') + 's';
+        cornerEl.textContent = `${fps} fps\n@tahacan3`;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

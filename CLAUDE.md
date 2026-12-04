@@ -1,0 +1,39 @@
+# Pixel Gallery — project rules
+
+A virtual gallery of dot-matrix / pixel-art scenes. The gallery page itself is deliberately plain (black and white, monospace, thin lines); colour and motion live only inside the scenes. The user sends ideas (usually short reference videos) for new scenes; we build them one by one.
+
+Pixel techniques, recipes and lessons: `.claude/skills/pixel-art/SKILL.md` (the canonical copy lives here). Add general lessons there, gallery-specific facts here.
+
+Public repo: https://github.com/tahacan3/pixel-gallery — GitHub Pages: https://tahacan3.github.io/pixel-gallery/ (from `main`, root).
+
+## Structure
+- `index.html` — the gallery. Scenes are listed in the `SCENES` array (`slug`, `title`, `note`, `size`); the cards, numbering and count come from it. `size` = preview iframe in px = grid × 3 (so the scene draws 3-px dots), scaled down to the card width.
+- `scenes/<slug>/index.html` — one self-contained scene per folder, no dependencies, no audio files.
+- Every scene must support `?thumb`: add the `thumb` class to `body` (hides everything with class `mono`), start no music. Clicks on a card go to its link (`pointer-events:none` on the iframe).
+- Every scene has, at the top left, a `← gallery` link (`href="../../"`) and the volume slider with a "click for sound" hint.
+- Music is generated in code (Web Audio), starts on the first click/key, volume in `localStorage` under the scene's own key.
+
+## Adding a scene from a reference video
+1. Watch it: contact sheet + gridded frames per phase (ffmpeg from `imageio_ffmpeg`), the HUD strip every 0.5 s for the timeline, and the audio (local Whisper for speech; numpy chroma/onsets for key and tempo of the music).
+2. Measure geometry on the 720×860 scene area; pick the grid from the dot pitch.
+3. Write the scene in your own code (never transcribe code shown in a video). Start from the pixel-art skill's checklist and recipes.
+4. Add `?thumb` support, the top-left controls, generated music.
+5. Add an entry to `SCENES` and a row to the README table.
+6. Test silently, compare with the video at the same moments, then commit and push.
+
+## Rules
+- Talk to the user in Turkish. Everything in the repo is English: comments, README, docs, commit messages, repo description.
+- Keep the gallery design minimal: black background, white/grey monospace text, 1 px lines, no colours, no images, no frameworks.
+- No third-party references (names, links, credits to other people's works) anywhere in the repo.
+- No copyrighted audio or images in the repo.
+- Surgical changes: don't touch what wasn't asked for.
+
+## Verification
+- Syntax: `node -e "const s=require('fs').readFileSync(process.argv[1],'utf8');new Function(s.split('<script>')[1].split('</script>')[0]);console.log('ok')" "C:/.../index.html"` — pass the path as an argument with a `C:/` path (Git Bash `/c/...` paths inside node code fail).
+- The browser pane does not open `file://`: copy the folder to a temp folder, serve it with `python -I -m http.server <port> -d <folder>`.
+- **No sound during tests:** set the scene's volume key to 0 in `localStorage` on the test origin before opening it; close the tab and stop the server afterwards, delete the temp folder.
+- While the pane is hidden the browser throttles `requestAnimationFrame` (FPS 1–2, previews stay black). Show the pane before judging.
+
+## Scenes
+- `willow-lake` — 135×161 grid, 21 s season loop, preview 405×483, volume key `gk-vol`. Also published on its own: https://github.com/tahacan3/willow-lake (source folder `Desktop\Claude\Göl Kenarı`, scene notes in its CLAUDE.md).
+- `canyon-falls` — 240×287 grid (3-px dots on 720×860), 22 s loop: winter day 0–6, winter night 6–10.5, spring day 10.5–16.5, spring night 16.5–22. Static layers painted once per season (`paint()` → `baseW`/`baseS`), per frame only the falls, water, mist, night tint and particles. Preview 720×861, volume key `cf-vol`. Music: E♭ major, 92 BPM, Ebmaj7–Cm7–Abmaj7–Bb, music-box arpeggio + pad + bass + filtered-noise water hush.

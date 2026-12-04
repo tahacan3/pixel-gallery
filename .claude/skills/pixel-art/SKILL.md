@@ -1,0 +1,241 @@
+---
+name: pixel-art
+description: Use when building or improving dot-matrix, pixel-art, ASCII or retro-looking canvas scenes, animations and small game visuals. Covers the low-res grid + dot mask + glow pipeline, palettes and dithering, colour ramps, day/season cycles, elements such as trees, grass, water, snow, rain, fire and stars, matching a reference video by measuring it, performance, browser verification, and ready-made JS recipes. Learned on the Willow Lake project; add what you learn on new pixel-themed work here.
+---
+
+# Pixel / dot-matrix scenes
+
+This file collects what was learned on Willow Lake (`../../../index.html`) and later pixel-themed work.
+- When starting new work, read **§0 Checklist** first, then the relevant sections.
+- When a technique works or a lesson comes up, add it under the matching heading **with its numbers**. Don't delete information that turns out wrong; correct it with a date. Project-specific facts (measured coordinates etc.) go in that project's CLAUDE.md; general techniques go here.
+- The recipes (§9) are self-contained and can be copied as they are.
+
+## 0. Checklist for a new scene
+1. Grid size and aspect ratio: same ratio as the target view (e.g. 135×161 ≈ 720×860). Keep all measurements at one reference resolution (px) and convert with `gp(px) = px · W / refW`.
+2. Time model: everything is a pure function of `t` (stateless). If stateful particles are needed, fast-forward them with `__warm(s)`. Add a `__seek(t, pause)` hook from the start.
+3. Layers: background → midground → foreground → particles → post-processing. Each layer lives in one place.
+4. Compute static fields (texture, shadow, masks) once at start-up.
+5. Colour: one ramp per material; blend between ramps for season/day.
+6. Post-processing: vignette → dithering + quantisation → dot mask → glow.
+7. HUD: a separate DOM layer, monospace text, `pointer-events:none`; interactive controls get `pointer-events:auto`.
+8. Verification: screenshots at the same viewport size and the same moments; no console errors; measure FPS only while the pane is visible.
+
+## 1. Image pipeline (dot matrix)
+- Compute the scene on a small grid; each cell becomes a `C`-pixel dot on screen. `C = max(3, floor(min(innerWidth·dpr / W, innerHeight·dpr / H)))`; canvas `W·C × H·C`, CSS size `/dpr`. Integer `C` = no blur.
+- Keep colours in a `Float32Array(W·H·3)` buffer (0–255, overflow allowed; clamping happens when writing to `Uint8ClampedArray`). Write to `ImageData` at the end and scale the small canvas up with `imageSmoothingEnabled = false`.
+- **Dot look:** one `C×C` radial gradient (white centre → light grey at 62% → half transparent at 86% → transparent at the edge), stamped once per cell into a mask canvas and applied each frame with `multiply`. Rebuild the mask only on `resize`. For square dots use a filled square with a 1 px gap; for an LED look use a sharper falloff (white to 50%, transparent at 70%).
+- **Haze:** a blurred copy of the small canvas with `screen` (Willow Lake: blur 0.9·C @ .55). It fills the gaps between dots and gives a dreamy softness. `source-over` with low alpha erased too much of the dot texture.
+- **Glow (bloom):** a separate "bright" canvas holding `(colour − threshold) · gain`, then blurred copies at two widths with `screen` (Willow Lake: threshold 95, gain 1.5; blur 1.4·C @ .6 and 4.5·C @ .4). Raising the threshold to ~190 made the scene clearly darker (2026-12-03, reverted): in a bright, sunny scene keep the threshold low.
+- `ctx.filter = 'blur(..)'` is expensive; at most 2–3 passes at full screen. If it is slow, prepare the blurred copies on a half-resolution canvas and scale up.
+- Vignette is a multiplier on the output: `1 − k · max(0, d − r0)^p` (Willow Lake: k .55, r0 .42, ×1.9, p 1.4).
+
+## 2. Colour, palette, dithering
+- **Ramp (LUT):** a 64-entry table, `ramp(0..1)`. Pick the stops by hand: deep shadow → mid → bright → highlight. Willow Lake leaf green: `[6,20,6] → [28,60,12] (.3) → [92,138,22] (.55) → [176,206,40] (.78) → [234,246,120]`. Autumn orange: `[42,12,5] → [105,32,10] → [200,72,18] → [242,128,34] → [255,196,100]`.
+- Don't grey out foliage; a vivid, yellowish green matched the reference better. Contrast curve: `s' = .05 + .93 · clamp((s − .5) · 1.3 + .5)`.
+- Shadows should be hue-shifted, not just dark (green shadows bluer, highlights yellower). Snow shadow is bluish: `−22, −18, −6`.
+- **Limited palette:** for a true pixel-art feel pick a 16–48 colour palette and map each pixel to its nearest palette colour. Fast way: split RGB into 32³ bins, precompute bin → nearest palette index once (`Uint8Array(32768)`), then one lookup per pixel (§9 `paletteLUT`).
+- **Ordered dithering (Bayer 4×4):** before quantising, add `(B[y&3][x&3] − .5) · step`; step ≈ one quantisation level. A large amplitude looks noisy. 8×8 Bayer gives smoother gradients; a blue-noise texture looks more "organic" but needs an extra image.
+- **Colour cycling:** animate water, waterfalls or fire by shifting a few palette entries over time; motion without touching pixel data.
+
+## 3. Noise, fields, motion
+- `hash(x,y,seed)` → `vn` (value noise, smoothstep interpolation) → `fbm` (3 octaves, ×2 frequency, weights .55/.3/.15) is enough for most work. A separate seed per field.
+- Compute everything that doesn't change over time at start-up; in the frame loop only read and blend cheaply. On a 135×161 grid plain JS reaches 30 fps easily.
+- **Directional texture:** `vn(x·a, y·b)` with `a ≫ b` → vertical fibres/grass; `a ≪ b` → horizontal waves/clouds. Rotated coordinates give a brush-stroke direction.
+- **Move by shifting the sample:** instead of recomputing a field, read `field[y][x + round(offset)]`. A 1–2 cell sway is enough on the grid; more looks like sliding.
+- **Wind:** a sum of two or three sines with different periods, amplitude ~1–1.5 cells; shifting the phase per row makes it travel like a wave from top to bottom.
+- Frame rate: update the scene with a fixed ~30 fps step (`acc ≥ 32 ms`), draw in rAF; clamp `dt` to 100 ms (so it doesn't jump when the tab comes back).
+
+## 4. Natural elements
+**Tree crown**
+- Large, cloud-like clumps: frequency ~.04–.05 per cell. Higher frequencies look speckled and lacy.
+- Light from above: add `tex(x−.8, y−2) − tex(x+.8, y+2)` to the brightness → tops bright, undersides shaded. Keep the light direction consistent with the sun in the scene.
+- Dark underside of the mass: lower the brightness within ~7 cells of the lower edge; skip this in a sunlit area if there is one.
+- Define the lower edge with one measured polyline + small noise (±8 px). Piecewise rules ("if x>650 …") leave stepped corners.
+- Sky between leaves: a few circular "holes" + noise; the holes should sway with the texture in the wind.
+- Sparse sparkle: ~3–4% of leaves brighten by +.3 for a moment, driven by a hash that changes ~5 times a second.
+- Seasons: as leaves turn, edges/tops change colour first (per-cell random threshold); while falling they thin out with a per-cell threshold and the branches show through.
+
+**Willow fronds**
+- Bunches, not a curtain: ~2 cells apart, with the background visible between them (Willow Lake: 26 bunches across ~300 px). Dense at the top, thinning toward the tip. Sway amplitude grows toward the tip (`f^1.5`).
+- The leafy part starts below the crown mass; the bare part hangs from the branch and is hidden with `1 − leaf` while leaves are on.
+
+**Trunk and ground contact**
+- Near-black brown trunk: vertical fibre noise (x·.9, y·.1), dark furrows (separate noise < .3 → ×.55), a ~3-cell lit strip on the left, darkening by up to 40% toward the base.
+- To make it sit on the ground, do all three: (1) a ragged base edge (±1.6% height via noise), (2) grass tufts spilling in front of the trunk over the last ~3% of its height, (3) an elliptical shadow (AO, ~60%) wrapping the base in every season. Don't rely on leaf shadow alone: in winter, without leaves, the tree floats.
+
+**Grass and shore**
+- Vertical tuft texture: `.6·vn(x·.9, y·.2) + .4·vn(x·1.7, y·.35)`; per-cell randomness around ±.07.
+- Jagged shore: in each column the grass pokes 1–3 rows into the water; the ~5 rows near the shore catch the sun.
+- Tree shadow: a large, soft-edged patch; wide transition band (~.22), sparse sun flecks inside that drift with the wind.
+- Seasons: summer green → autumn yellow (two-step blend) → snow (thresholded noise mask, `snowN < snow·1.2`, edge 8× sharp).
+
+**Water**
+- Vertical gradient darkening with depth; fine horizontal ripple lines (`sin(y·k + sin(x·k2 + t))`).
+- Reflection: save background colours to a separate buffer; on lake rows read the rows above in reverse order, wobbling horizontally with a sine per row; let it fade and darken a little further down. Read only the background buffer so foreground objects (tree, swing) are not reflected.
+- Sun path: a Gaussian patch + sparse sparkle dots twinkling with their own phase (`sin(...)^6`, threshold .15).
+- Ripples: ellipse (`ry = .4·r`), radius grows with `√u`, alpha `1 − u`. Splash drops: ballistic path, drawn only above the water line.
+
+**Sky and light**
+- Light beams: noise over the angle (`atan2`) from a sun point → beams fanning out; background only, with a soft vertical mask.
+- Day cycle: derive sky, light colour and shadow strength from the same `t` (dawn orange, noon white-yellow, dusk pink-purple, night navy). At night: lights off, stars and fireflies on.
+- Stars: fixed positions, each twinkling with its own phase via `sin`; 5% are two dots.
+
+**Particles**
+- Make continuous particles (snow, rain, dust) stateless: a fixed set, positions from `t`, wrapping to the top with `%` when they leave the bottom. Seeking back and forth never breaks.
+- Snow: all can fall at the same speed (measured ~9.4 rows/s on the Willow Lake reference), 20% are 2×2 "near" flakes, sideways sine sway (amplitude .6–2.8 cells). When the season arrives, fade the whole set in/out with alpha instead of increasing the count.
+- Rain: slanted 2–4 cell lines, speed 40–70 rows/s, a one-frame splash on the ground + a ring on water.
+- Falling leaf: linear y from start to landing point, sine sway in x, 1 or 2 dots depending on the sign of `cos` (a tumbling feel); leaves on water drift, leaves on the ground fade after a few seconds.
+- Fireflies/dust: slow random walk, breathing glow (`.5 + .5·sin`), also written to the glow canvas.
+
+**Objects**
+- Pendulum (swing): rigid seat translation `(L·sinθ, L·(1−cosθ))`, rope points in proportion to their distance from the knot. Below ~4–5° the rise stays under one pixel.
+- Rope: two-tone (lighter every 2–3 rows), 1 cell + glow so it reads as thick enough.
+- Fish jump: parabolic path, the body turns a bit more than the path (nose up on the way out), a ring + drops at exit and dive.
+- Butterfly: smoothstep between measured path points, wing flap `sin(t·2π·4.5) > 0` → open (2×2) / closed (1×2).
+
+## 4b. Procedural music (Web Audio)
+- Generate the music in code instead of shipping an audio file: no copyright issue, a few KB, works on GitHub Pages. Fits pixel scenes (soft chiptune / ambient).
+- Structure: `AudioContext` → master gain → `DynamicsCompressor` → destination. A `bus` gain goes to master directly and through a `ConvolverNode` reverb (impulse = stereo noise × `(1 − i/n)^3`, 4–5 s, wet ~.6). The arpeggio gets its own bus with a feedback `DelayNode` (dotted eighth, feedback ~.32).
+- Voices: oscillator → lowpass → gain envelope (`linearRamp` attack, `setTargetAtTime` release), `start`/`stop` scheduled exactly. Pad: detuned saw pairs (±7 cents), attack ~1.6 s. Bass: sine, cutoff ~300 Hz. Arp: triangle, short (attack ~6 ms). Bells: high sine, long release.
+- Scheduling: a `setInterval` (100 ms) fills bars up to ~0.8 s ahead on the audio clock (`ac.currentTime`); never use the visual frame loop for timing. Note choice with `hash(bar, step)` keeps it deterministic but varied.
+- Tie it to the scene: the season/time sets cutoff ("brightness"), note density and extra layers (e.g. winter bells).
+- Willow Lake: Fmaj7–Am7–Cmaj7–G6, 64 BPM, one chord per bar; pre-master RMS ≈ 0.1. Slider → gain as `v² · .9` (feels more even than linear).
+- Autoplay policy: create/resume the context on the first `pointerdown`/`keydown`. Expose a debug handle (`window.__music`) and test silently: volume 0 + an `AnalyserNode` on the bus in a temp copy.
+
+## 5. ASCII and retro variants
+- ASCII look: map cell brightness to a character ramp (` .:-=+*#%@`); `fillText` with a monospace font or a pre-drawn glyph atlas (faster). Coloured ASCII: glyph colour = cell colour.
+- CRT: darken every other row by 15–25% (scanlines), slight chromatic shift (R channel 1 px right), vignette for the curved edge. Don't overdo it; readability first.
+- Game Boy style: a 4-tone green palette + Bayer; C64 style: a fixed 16-colour palette.
+- For pixel-perfect scaling use `image-rendering: pixelated` in CSS and integer scale factors.
+
+## 6. Matching a reference video
+- If ffmpeg is missing, the binary bundled with the Python package `imageio_ffmpeg` works (`imageio_ffmpeg.get_ffmpeg_exe()`).
+- Frame with a measuring grid: `-ss T -i v.mp4 -vf "crop=W:H:X:Y,drawgrid=w=72:h=86:t=1:c=red@0.6" -frames:v 1 out.png`.
+- Close-up of a region: `crop` + `scale=2*iw:-1`.
+- Many frames in one image: `fps=1,scale=360:-1,tile=6x4`.
+- Scrolling text/code: `fps=4,crop=...,mpdecimate=hi=64*40:lo=64*20:frac=0.2 -vsync vfr`, then `tile=2x3`.
+- Measuring speed: put a small crop at 5 fps side by side, follow the same element frame to frame; `Δpx / Δt`, then convert to grid units.
+- Sampling colour: read at dot centres (the dark gaps pull the average down); the video's haze/glow layer makes colours look lighter than they are.
+- The winter frame shows the skeleton (trunk, branches) most clearly; the summer frame shows the shape of the crown mass.
+- Capture your own scene at the same size and moments and zoom into the same region. First list the differences (colour, shape, density, edges, motion), then fix them one by one and compare again after each step.
+- When the user says it "looks bad", get side-by-side screenshots and name the difference concretely (e.g. "stepped corner", "closed curtain") instead of guessing at colours.
+
+## 7. Performance
+- No object/array creation inside the loop; temporary arrays (`tmp`) are created once outside.
+- Fields as `Float32Array`/`Uint8Array`, one-dimensional index `i = y·W + x`.
+- Don't call expensive noise (fbm) per frame; if you need noise moving with time, a single octave of `vn` is enough.
+- `putImageData` to the small canvas, scale up with `drawImage`; no `getImageData` in the loop.
+- Measure render time with `performance.now()`; for 30 fps stay under 33 ms per frame, aim for < 10 ms.
+
+## 8. Verification and safety
+- The browser pane does not open `file://`: copy the files to a temp folder and serve them with `python -I -m http.server`. Don't leave test files in the project folder.
+- While the pane is hidden, `requestAnimationFrame` is throttled: FPS 1–2 and time runs slowly — not a bug.
+- Screenshot coordinates are in the frame of the last screenshot; after the viewport size changes, take a new screenshot before zooming.
+- Putting `// ...` in the middle of a line comments out the rest of the line and breaks the syntax. After every edit: `node -e "const s=require('fs').readFileSync('index.html','utf8');new Function(s.split('<script>')[1].split('</script>')[0]);console.log('ok')"`.
+- Bulk text replacement: replace longer strings before their prefixes (replacing `// lake-word` first mangled a longer comment that started with the same word).
+- **Audio:** set the volume to 0 before testing (via `localStorage` on the same origin); when done, `pause()`, close the tab, stop the server. A looping test sound keeps playing in the browser even after its file is deleted (2026-12-03, it bothered the user).
+- Browsers block autoplay with sound until the user interacts: try `play()` on the first `pointerdown`/`keydown`.
+- Don't put copyrighted music/images in a public repo; the site should work without them (hide the related UI when the file is missing).
+
+## 9. Ready-made recipes (JS)
+```js
+// --- noise ---
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const mix = (a, b, t) => a + (b - a) * t;
+const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+function hash(x, y, s) {
+  let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967295;
+}
+function vn(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+}
+const fbm = (x, y, s) => vn(x, y, s) * .55 + vn(x * 2.03, y * 2.03, s + 7) * .3 + vn(x * 4.1, y * 4.1, s + 13) * .15;
+
+// --- colour ramp: stops = [[0,[r,g,b]], [.5,[r,g,b]], [1,[r,g,b]]] ---
+function lut(stops, n = 64) {
+  const o = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const s = i / (n - 1); let k = 0;
+    while (k < stops.length - 2 && s > stops[k + 1][0]) k++;
+    const a = stops[k], b = stops[k + 1], f = clamp((s - a[0]) / (b[0] - a[0]));
+    for (let j = 0; j < 3; j++) o[i * 3 + j] = mix(a[1][j], b[1][j], f);
+  }
+  return o;
+}
+
+// --- nearest palette colour table (32³ bins) ---
+function paletteLUT(pal) {             // pal: [[r,g,b], ...]
+  const t = new Uint8Array(32768);
+  for (let i = 0; i < 32768; i++) {
+    const r = ((i >> 10) + .5) * 8, g = (((i >> 5) & 31) + .5) * 8, b = ((i & 31) + .5) * 8;
+    let best = 0, bd = 1e9;
+    pal.forEach((p, k) => { const d = 2 * (r - p[0]) ** 2 + 4 * (g - p[1]) ** 2 + 3 * (b - p[2]) ** 2; if (d < bd) { bd = d; best = k; } });
+    t[i] = best;
+  }
+  return (r, g, b) => pal[t[(clamp(r >> 3, 0, 31) << 10) | (clamp(g >> 3, 0, 31) << 5) | clamp(b >> 3, 0, 31)]];
+}
+
+// --- Bayer 4×4 dithering + quantisation ---
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(b => (b + .5) / 16 - .5);
+const quant = (c, x, y, levels = 32) => {
+  const step = 255 / (levels - 1);
+  return Math.round(clamp(c + BAYER4[(y & 3) * 4 + (x & 3)] * step, 0, 255) / step) * step;
+};
+
+// --- dot mask (build once per resize) ---
+function dotMask(W, H, C) {
+  const m = document.createElement('canvas'); m.width = W * C; m.height = H * C;
+  const g = m.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, m.width, m.height);
+  const sp = document.createElement('canvas'); sp.width = sp.height = C;
+  const s = sp.getContext('2d'), r = C / 2, gr = s.createRadialGradient(r, r, 0, r, r, r);
+  gr.addColorStop(0, '#fff'); gr.addColorStop(.62, '#f2f2f2'); gr.addColorStop(.86, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  s.fillStyle = gr; s.fillRect(0, 0, C, C);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) g.drawImage(sp, x * C, y * C);
+  return m;
+}
+
+// --- draw: small canvas → dots → haze → glow ---
+function present(ctx, lo, hi, mask, C) {
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(lo, 0, 0, w, h);
+  ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(mask, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = .55; ctx.filter = `blur(${C * .9}px)`; ctx.drawImage(lo, 0, 0, w, h);
+  ctx.globalAlpha = .6;  ctx.filter = `blur(${C * 1.4}px)`; ctx.drawImage(hi, 0, 0, w, h);
+  ctx.globalAlpha = .4;  ctx.filter = `blur(${C * 4.5}px)`; ctx.drawImage(hi, 0, 0, w, h);
+  ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+
+// --- fixed-step loop + seek + FPS ---
+function loop(update, onFps) {
+  let last = performance.now(), acc = 0, t = 0, paused = false, n = 0, ft = last;
+  window.__seek = (s, p = false) => { t = s; paused = p; };
+  (function frame(now) {
+    acc += now - last; last = now;
+    if (acc >= 32) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) t += dt;
+      update(t, dt); n++;
+      if (now - ft >= 1000) { onFps(Math.round(n * 1000 / (now - ft))); n = 0; ft = now; }
+    }
+    requestAnimationFrame(frame);
+  })(last);
+}
+
+// --- background music + volume slider (hidden when the file is missing) ---
+function music(audio, slider, box, key = 'vol') {
+  slider.value = localStorage.getItem(key) ?? 60; audio.volume = slider.value / 100;
+  const start = () => { if (audio.paused && audio.readyState > 0) audio.play().catch(() => {}); };
+  audio.addEventListener('canplay', () => { box.hidden = false; start(); }, { once: true });
+  slider.addEventListener('input', () => { audio.volume = slider.value / 100; localStorage.setItem(key, slider.value); start(); });
+  addEventListener('pointerdown', start); addEventListener('keydown', start);
+}
+```
+CSS note: `display:flex` overrides the `hidden` attribute; add `.box[hidden]{display:none}`.
+
+## 10. Lessons log
+- 2026-12-03 — Willow Lake: the stepped corner on the crown's lower edge, the curtain of fronds, the greyish green and the floating trunk were fixed after "it looks bad" feedback (see §4). Raising the glow threshold darkened the scene (see §1). A looping test sound bothered the user (see §8). Public repos must be fully in English; when translating in bulk, replace longer strings first (see §8).
