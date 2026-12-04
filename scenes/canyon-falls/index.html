@@ -129,7 +129,7 @@
     out.box = [x0 - rMax * 1.4, x1 + rMax * 1.4, y0 - rMax, y1 + rMax];
     return out;
   }
-  CLUSTERS.push(...clusters(CROWN.concat([[60, 600, 50, 40], [44, 650, 34, 24]]), 440, 6, 11, 301));
+  CLUSTERS.push(...clusters(CROWN.concat([[60, 600, 50, 40], [44, 650, 34, 24]]), 150, 11, 20, 301));
   // trees on the cliff tops: a small one on the left, a big one leaning over the right wall
   const TOPC = [clusters([[262, 84, 34, 24], [246, 102, 24, 14], [282, 100, 22, 13]], 34, 6, 11, 320),
                 clusters([[530, 50, 54, 32], [496, 80, 40, 22], [568, 80, 36, 22], [520, 26, 38, 20]], 80, 7, 13, 321)];
@@ -184,47 +184,63 @@
     const k = Math.min(3, Math.floor(s)), f = s - k, a = P[k], b = P[k + 1];
     o[0] = mix(a[0], b[0], f); o[1] = mix(a[1], b[1], f); o[2] = mix(a[2], b[2], f);
   }
-  const SLABS = [476, 524, 566, 606, 648, 690, 736];                              // right wall: joints between tall slabs (x)
+  // jittered cells (Voronoi): the rock is built from flat facets, each tilted its own way
+  const VOR = { id: 0, d1: 0, d2: 0, dx: 0, dy: 0 };
+  function vor(u, v, cw, ch, seed) {
+    const iu = Math.floor(u / cw), iv = Math.floor(v / ch);
+    let d1 = 1e9, d2 = 1e9;
+    for (let j = iv - 1; j <= iv + 1; j++) for (let i = iu - 1; i <= iu + 1; i++) {
+      const cx = (i + .1 + .8 * hash(i, j, seed)) * cw, cy = (j + .1 + .8 * hash(i, j, seed + 1)) * ch;
+      const dx = (u - cx) / cw, dy = (v - cy) / ch, d = dx * dx + dy * dy;
+      if (d < d1) { d2 = d1; d1 = d; VOR.id = i * 7919 + j * 104729; VOR.dx = dx; VOR.dy = dy; } else if (d < d2) d2 = d;
+    }
+    VOR.d1 = Math.sqrt(d1); VOR.d2 = Math.sqrt(d2);
+    return VOR;
+  }
+  // a facet's shade: its tilt against the light (upper left), a slight bulge, darker toward its rim
+  function facet(c, seed, lx, ly, k) {
+    const nx = hash(c.id, 1, seed) * 2 - 1, ny = hash(c.id, 2, seed) * 2 - 1;
+    return k * (-(nx * lx + ny * ly)) + .1 * (-(c.dx * lx + c.dy * ly)) - .12 * sm(.18, 0, c.d2 - c.d1);
+  }
   function rockColour(x, y, px, py, dFall, side, season, r1, o) {
     const sk = season ? 's' : 'w';
     let s, ledge = 0, P;
     if (side === 0) {
       const edge = curve(EDGE_L, py), inner = px > edge;
-      const u = py - .12 * px + 26 * (fbm(px * .008, py * .006, 140) - .5);        // strata dip toward the falls, wavy
-      const BH = 104, row = Math.floor(u / BH), f = (u - row * BH) / BH;          // f: 0 at a band's top → 1 at its foot
+      const u = py - .14 * px + 20 * (fbm(px * .01, py * .008, 140) - .5);         // strata dip toward the falls, wavy
+      const BH = 40 + 26 * hash(Math.floor(u / 52), 9, 141);
+      const row = Math.floor(u / BH), f = (u - row * BH) / BH;                     // f: 0 at a band's top → 1 at its foot
+      const lipOn = vn(px * .055, row * 3.1, 145) > .52;
       if (!inner) {
         P = ROCKP.L[sk];
-        const bw = 120 + 100 * hash(row, 2, 141), bx = px + hash(row, 1, 141) * 200 + 46 * (fbm(py * .014, row * 1.7, 142) - .5);
-        const col = Math.floor(bx / bw), g = bx / bw - col;                       // g: 0 → 1 across a block
-        const h1 = hash(col, row, 143);
-        s = .8 - .4 * Math.pow(f, 1.3) + .16 * (h1 - .5);                          // each block: lit brow, darker foot
-        s += .16 * sm(.3, 0, g) - .3 * sm(.62, 1, g);                              // rounded sides: lit left, shaded right
-        s += (fbm(px * .03, py * .03, 144) - .5) * .22;
-        s -= .3 * sm(70, 0, edge - px) * sm(200, 300, py);                         // turning into the shaded corner
-        const crackV = (g < .03 || g > .99) && vn(py * .045, col * 3 + row * 7, 147) > .3;
-        const fc = .35 + .35 * hash(col, row, 148), crackH = h1 > .72 && Math.abs(f - fc - .05 * Math.sin(px * .05)) < .012;
-        if (crackV || crackH) s = .12;                                             // joints and cracks, broken in places
-        else if (f < .06 && vn(px * .018, row * 3.1, 145) > .35) ledge = 1;        // the band's top: a ledge
-        else if (f < .1) s -= .22;                                                 // shade under the ledge's lip
+        const c = vor(px + 30 * (vn(py * .02, 1, 142) - .5), u, 86, 58, 143);       // big facets, stretched along the strata
+        s = .56 + facet(c, 144, -.62, -.55, .34) + .12 * (.5 - f);
+        s += (fbm(px * .05, py * .05, 146) - .5) * .16;
+        s -= .34 * sm(80, 0, edge - px) * sm(190, 300, py);                         // turning into the shaded corner
+        const crack = vn(px * .02 + py * .012, 3.7, 147);                            // one long crevice runs down the face
+        if (Math.abs(px - 92 - .28 * py - 40 * (crack - .5)) < 3.2 && py > 150) s = .08;
+        else if (c.d2 - c.d1 < .02 && hash(c.id, 3, 148) > .6) s = .18;            // joints between some facets
+        else if (f < .1 && lipOn) ledge = 1;                                        // a band's top: a short, thick ledge
+        else if (f < .2 && lipOn) s -= .24;                                        // shade under the ledge's lip
       } else {
         P = ROCKP.I[sk];
-        s = .5 + .3 * (vn(px * .09, py * .012, 146) - .5) + .15 * sm(30, 0, px - edge) - .2 * sm(30, 0, dFall);
-        if (f < .05 && vn(px * .03, row * 3.1, 145) > .35) ledge = 1;
-        else if (f < .1) s -= .2;
+        const c = vor(px, py * .5, 30, 40, 149);
+        s = .48 + facet(c, 150, -.7, -.3, .18) + .25 * (vn(px * .12, py * .015, 146) - .5) + .15 * sm(30, 0, px - edge) - .2 * sm(30, 0, dFall);
+        if (f < .06 && lipOn) ledge = 1;
+        else if (f < .13 && lipOn) s -= .2;
       }
     } else {
       P = ROCKP.R[sk];
-      const u = py + .08 * (px - 480) + 30 * (fbm(px * .008, py * .006, 150) - .5);
-      const BH = 128, row = Math.floor(u / BH), f = (u - row * BH) / BH;
-      const bx = px + 30 * (vn(py * .005, 3.3, 151) - .5) + 8 * (vn(py * .02, 1, 155) - .5);
-      let k = 0; while (k < SLABS.length - 2 && bx > SLABS[k + 1]) k++;
-      const g = clamp((bx - SLABS[k]) / (SLABS[k + 1] - SLABS[k]));
-      s = .6 - .2 * f + .18 * (hash(k, row, 152) - .5) + .16 * sm(.3, 0, g) - .26 * sm(.6, 1, g);
-      s += (fbm(px * .03, py * .025, 153) - .5) * .24 - .25 * sm(40, 0, dFall);
-      const crackV = (g < .04 || g > .99) && vn(py * .03, k * 5, 156) > .25;
-      if (crackV) s = .05;
-      else if (f < .05 && vn(px * .02, row * 2.3, 154) > .55) ledge = 1;          // short ledges only
-      else if (f < .1 && vn(px * .02, row * 2.3, 154) > .55) s -= .25;
+      const u = py + .08 * (px - 480) + 24 * (fbm(px * .008, py * .006, 150) - .5);
+      const BH = 52 + 30 * hash(Math.floor(u / 70), 9, 151);
+      const row = Math.floor(u / BH), f = (u - row * BH) / BH;
+      const c = vor(px + 14 * (vn(py * .02, 3, 155) - .5), py, 58, 230, 152);      // tall slabs
+      s = .56 + facet(c, 153, -.8, -.35, .22) + .1 * (.5 - f);
+      s += (fbm(px * .03, py * .025, 154) - .5) * .2 - .25 * sm(40, 0, dFall);
+      const lipOn = vn(px * .05, row * 2.3, 156) > .56;
+      if (c.d2 - c.d1 < .022 && hash(c.id, 3, 157) > .55 && Math.abs(c.dx) > Math.abs(c.dy) * .5) s = .06;   // dark vertical joints between some slabs
+      else if (f < .09 && lipOn) ledge = 1;                                         // short ledges
+      else if (f < .17 && lipOn) s -= .22;
     }
     tones(P, s + (r1 - .5) * .04, o);
     if (ledge) {                                                                   // snow (winter) or grass (spring) on a ledge
@@ -312,7 +328,9 @@
           }
         }
       } else if (py >= LIP && px >= fl && px <= fr && py < 740) {
-        K = 5;
+        K = 5;                                                                       // the falls: the rock behind shows through its thin edges
+        const mid = (fl + fr) / 2;
+        rockColour(x, y, px, py, px < mid ? px - fl : fr - px, px < mid ? 0 : 1, season, r1, o);
       }
       // ground, pool and stream
       if (py > gTop) {
@@ -349,12 +367,17 @@
         }
       }
       // bench
-      const onSeat = px > 218 && px < 292 && py > 780 && py < 789, onBack = px > 220 && px < 290 && py > 760 && py < 770;
-      const onLeg = (Math.abs(px - 224) < 3 || Math.abs(px - 286) < 3) && py > 760 && py < 812;
-      if (onSeat || onBack || onLeg) {
-        K = 9; const c = (onLeg ? .7 : 1) * (.85 + .3 * ((y & 1) ? 1 : .8));
-        o[0] = 128 * c; o[1] = 84 * c; o[2] = 52 * c;
-        if (!season && (Math.abs(py - 781) < 2.5 || Math.abs(py - 761) < 2.5) && !onLeg) ramp(SNOW, .85, o);
+      {                                                                            // seen at an angle: the far end sits higher and to the right
+        const sl = (px - 218) * .16, bx = px - .25 * (py - 776);
+        const onSeat = bx > 214 && bx < 286 && py > 780 - sl && py < 790 - sl;
+        const onBack = px > 222 && px < 292 && (Math.abs(py - (760 - sl)) < 3.6 || Math.abs(py - (770 - sl)) < 3);
+        const onLeg = [[224, 812], [282, 802], [232, 796], [290, 786]].some(([lx, ly], j) =>
+          Math.abs(px - lx - (j > 1 ? 0 : .12 * (py - ly))) < 2.6 && py > (j > 1 ? 756 : 784) - (lx - 218) * .16 && py < ly);
+        if (onSeat || onBack || onLeg) {
+          K = 9; const c = (onLeg ? .62 : 1) * (onSeat && py > 786 - sl ? .72 : 1) * (.9 + .2 * r1);
+          o[0] = 132 * c; o[1] = 86 * c; o[2] = 54 * c;
+          if (!season && !onLeg && (onSeat ? py < 783 - sl : py < 759 - sl)) ramp(SNOW, .85, o);
+        }
       }
       // the tree: trunk and branches, then the crown as many small lit clusters; branches show in the gaps
       const br = onBranch(px, py);
@@ -362,19 +385,20 @@
       let best = -9, cdx = 0, cdy = 0, cf = 0;
       if (px < 370 && py > 400 && py < 705)
         for (const [qx, qy, rx, ry, z] of CLUSTERS) {
-          const dx = (px - qx) / rx, dy = (py - qy) / ry, f = 1 - dx * dx - dy * dy;
-          if (f > 0 && f + z > best) { best = f + z; cdx = dx; cdy = dy; cf = f; }
+          const dx = (px - qx) / rx, dy = (py - qy) / ry;
+          const f = 1 - dx * dx - dy * dy + (vn(px * .2, py * .2, 302) - .5) * .7;   // ragged, leafy outline
+          if (f > 0 && f + z > best) { best = f + z; cdx = dx; cdy = dy; cf = clamp(f); }
         }
       if (best > -9) {
         K = 8;
         const lam = clamp(-.5 * cdx - .62 * cdy + .6 * Math.sqrt(cf));              // each cluster lit from the upper left
         const env = clamp(.8 - .5 * (py - 430) / 260 - .25 * (px - 190) / 170);   // the whole crown: lit at the top left
-        let s = .08 + .5 * lam + .45 * env;
-        s += (vn(px * .24, py * .24, 77) - .5) * .32 + (r1 - .5) * .16;            // fine leaf texture
-        if (cdy > .5) s -= .08;                                                      // its shaded underside
-        if (cf < .08) s -= .07;                                                      // soft seams between clusters
+        let s = -.08 + .66 * lam + .45 * env;
+        s += (vn(px * .3, py * .3, 77) - .5) * .34 + (r1 - .5) * .16;              // fine leaf texture
+        if (cdy > .45) s -= .14;                                                     // its shaded underside
+        if (cf < .1) s -= .16;                                                       // dark seams between clusters
         ramp(CROWN_C[sk], s, o);
-        if (br && cf < .32) { K = 12; o[0] = 66; o[1] = 44; o[2] = 42; }             // branches peek out between clusters
+        if (br && cf < .45) { K = 12; o[0] = 58; o[1] = 40; o[2] = 40; }             // branches peek out between clusters
       } else if (br === 1) { K = 12; o[0] = 76; o[1] = 50; o[2] = 44; }
       kind[i] = K;
       out[k3] = o[0]; out[k3 + 1] = o[1]; out[k3 + 2] = o[2];
@@ -386,6 +410,47 @@
     if (kind[i] === 8 && (y === 0 || kind[i - W] !== 8)) rim[i] = 1;                         // moonlit top edge of the crown
     const dx = (px - 400) / 320, dy = (py - 690) / 130;
     mistShape[i] = clamp(1.2 - Math.sqrt(dx * dx + dy * dy * 1.4)) * (kind[i] === 8 || kind[i] === 12 || kind[i] === 9 ? 0 : 1);
+  }
+
+  // ---- water: the pool (mirrors what is above it) and the stream; distance from the bank, for the ice ----
+  const WL = Math.floor(gp(716));                                     // the pool's far edge (grid row)
+  const pool = new Uint8Array(N), inward = new Float32Array(N), crack = new Uint8Array(N), lying = new Float32Array(N);
+  {
+    const q = [];
+    for (let i = 0; i < N; i++) {
+      inward[i] = kind[i] === 7 ? 1e9 : 0;
+      const x = i % W, y = (i - x) / W, px = (x + .5) * PX, py = (y + .5) * PX;
+      pool[i] = kind[i] === 7 && ((px - 400) / 118) ** 2 + ((py - 740) / 24) ** 2 < 1 ? 1 : 0;
+      if (kind[i] === 7) {
+        crack[i] = Math.abs(vn(x * .12, y * .3, 401) - .5) < .025 || Math.abs(vn(x * .3, y * .12, 402) - .5) < .018 ? 1 : 0;
+        lying[i] = sm(.55, .7, fbm(x * .09, y * .16, 403));         // snow lying on the ice
+      } else q.push(i);
+    }
+    for (let h = 0; h < q.length; h++) {                               // breadth-first from the banks
+      const i = q[h], x = i % W, d = inward[i] + 1;
+      for (const j of [i - 1, i + 1, i - W, i + W]) {
+        if (j < 0 || j >= N || (j === i - 1 && x === 0) || (j === i + 1 && x === W - 1)) continue;
+        if (inward[j] > d) { inward[j] = d; q.push(j); }
+      }
+    }
+  }
+
+  // ---- wind: which dots sway, and how far (free: 0 at a trunk's foot → 1 at the tips) ----
+  const swayCls = new Uint8Array(N), swayAmp = new Float32Array(N);
+  const FOL = [k => false, k => k === 8 || k === 12, k => k === 4, k => k === 11];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, px = (x + .5) * PX, py = (y + .5) * PX;
+    if (px > 10 && px < 390 && py > 392 && py < 705) { swayCls[i] = 1; swayAmp[i] = 2.2 * clamp((664 - py) / 240); }
+    else if (py < 150 && (px < 330 || px > 470)) { swayCls[i] = 2; swayAmp[i] = 1.5 * clamp((145 - py) / 95); }
+    else if (px > 486 && px < 642 && py < 330) { const top = curve(RTOP, px); swayCls[i] = 3; swayAmp[i] = 2.8 * clamp((py - top) / 150); }
+  }
+
+  // ---- sunlight: beams fan out from a sun beyond the upper left ----
+  const SUN = [-160, -260], sunA = new Float32Array(N), sunF = new Float32Array(N);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x, px = (x + .5) * PX, py = (y + .5) * PX, d = Math.hypot(px - SUN[0], py - SUN[1]);
+    sunA[i] = Math.atan2(py - SUN[1], px - SUN[0]);
+    sunF[i] = sm(1250, 420, d) * sm(640, 260, px) * (skyMask[i] && !kind[i] ? .35 : 1);
   }
 
   // ================= particles (all computed from time: seeking never breaks them) =================
@@ -422,9 +487,46 @@
       const y = gp(760 + 90 * R(i, 24) + 24 * Math.sin(T * (.5 + .4 * R(i, 25)) + R(i, 26) * 6));
       const b = a * (.3 + .7 * Math.max(0, Math.sin(T * (1.4 + R(i, 27)) + R(i, 28) * 6)));
       if (b < .2) continue;
-      n++; put(x, y, 255, 236, 130, b); glow(x, y, b);
+      n++; put(x, y, 255, 240, 140, b); glow(x, y, b * 1.4);
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) put(x + dx, y + dy, 220, 230, 110, b * .4);   // a small cross of light
     }
     return n;
+  }
+  // petals afloat: carried down the stream from the pool, rocking side to side
+  function afloat(T, t, a, put) {
+    if (a < .05) return;
+    const C = STREAM, L = C.length - 1;
+    for (let i = 0; i < 12; i++) {
+      const q = ((t / LOOP) * 2.4 + R(i, 41)) % 1, s = Math.pow(q, .85) * L, k = Math.min(L - 1, Math.floor(s)), f = s - k;
+      const ax = C[k][0], ay = C[k][1], bx = C[k + 1][0], by = C[k + 1][1], len = Math.hypot(bx - ax, by - ay);
+      const side = (R(i, 42) - .5) * streamW(mix(ay, by, f)) * 1.3, w = R(i, 43) * 6.28;
+      const x = gp(mix(ax, bx, f) + side * (by - ay) / len + 3 * Math.sin(T * 2.2 + w));
+      const y = gp(mix(ay, by, f) - side * (bx - ax) / len);
+      const al = a * .9 * sm(0, .08, q) * (1 - sm(.9, 1, q));
+      if (x < 0 || y < 0 || x >= W || y >= H || kind[Math.floor(y) * W + Math.floor(x)] !== 7) continue;
+      put(x, y, 252, 196, 214, al); put(x + 1, y, 236, 150, 184, al * .8);
+    }
+  }
+  // a butterfly crosses the meadow on a spring afternoon
+  function butterfly(t, a, put) {
+    const q = (t - 12.2) / 3.6;
+    if (a < .05 || q <= 0 || q >= 1) return;
+    const x = Math.round(gp(70) + q * gp(560) + 2 * Math.sin(q * 23)), y = Math.round(gp(800) - 26 * Math.sin(Math.PI * q) + 2 * Math.sin(q * 31));
+    const al = a * sm(0, .06, q) * sm(1, .94, q), open = Math.sin(t * 31) > -.2;
+    put(x, y, 60, 34, 30, al);
+    if (open) { put(x - 1, y - 1, 255, 236, 120, al); put(x + 1, y - 1, 250, 176, 60, al); put(x - 1, y, 255, 220, 110, al * .7); }
+    else put(x, y - 1, 255, 230, 120, al);
+  }
+  // a meteor in the winter night
+  function meteor(t, a, put, sky) {
+    const age = (t - 8.1) / .8;
+    if (a < .1 || age <= 0 || age >= 1) return;
+    const hx = 150 - 40 * age, hy = 6 + 22 * age;                     // across the open sky above the falls
+    for (let k = 0; k < 16; k++) {
+      const x = Math.round(hx + k * 2.1), y = Math.round(hy - k * .9);
+      if (x < 0 || y < 0 || x >= W || y >= H || !sky(x, y)) continue;
+      put(x, y, 255, 255, 255, a * (1 - k / 16) * Math.pow(Math.sin(Math.PI * age), .5));
+    }
   }
   function spray(T, put) {
     let n = 0;
@@ -488,48 +590,103 @@
 
   // ================= scene =================
   let counts = { spray: 0, third: '' };
+  // the falls: a colour ramp indexed by fast, thin streaks
+  const FALLC = { w: lut([[0, [82, 106, 164]], [.3, [126, 150, 202]], [.6, [178, 198, 232]], [.85, [222, 232, 248]], [1, [248, 250, 255]]]),
+                  s: lut([[0, [56, 102, 176]], [.3, [100, 150, 214]], [.6, [160, 198, 238]], [.85, [214, 232, 250]], [1, [250, 252, 255]]]) };
+  const ICE = [206, 216, 238];
+  const wind = T => .7 * Math.sin(T * .8) + .35 * Math.sin(T * 2.1 + 1.3) + .25 * Math.sin(T * .31 + 2);
+  const cA = [0, 0, 0], cB = [0, 0, 0];
+  const mistA = new Float32Array(N), iceA = new Float32Array(N);
+
   function render(T, P) {
-    const { t, spring, night } = P;
+    const { t, spring, night, winter } = P, day = 1 - night;
     const MX = gp(MOON[0]), MY = gp(MOON[1]), MR = gp(MOON[2]);
+    const wd = wind(T) * mix(.55, 1, spring);                                     // snow-laden branches sway less
+    const drift = Math.sin(T * .5);
     for (let y = 0; y < H; y++) {
       for (let x = 0; x < W; x++) {
-        const i = y * W + x, k3 = i * 3, K = kind[i];
-        let r = mix(baseW[k3], baseS[k3], spring), g = mix(baseW[k3 + 1], baseS[k3 + 1], spring), b = mix(baseW[k3 + 2], baseS[k3 + 2], spring);
+        const i = y * W + x, k3 = i * 3;
+        // wind: foliage dots take their colour from a few dots upwind
+        let si = i;
+        const am = swayAmp[i];
+        if (am) {
+          const sh = Math.round(wd * am);
+          if (sh && x - sh >= 0 && x - sh < W && FOL[swayCls[i]](kind[i - sh])) si = i - sh;
+        }
+        const K = kind[si], s3 = si * 3;
+        let r = mix(baseW[s3], baseS[s3], spring), g = mix(baseW[s3 + 1], baseS[s3 + 1], spring), b = mix(baseW[s3 + 2], baseS[s3 + 2], spring);
         let tr = .30, tg = .36, tb = .62;                                        // night tint
-        if (K === 5) {                                                             // the falls: streaks rushing down
-          const py = (y + .5) * PX, px = (x + .5) * PX;
-          const v = .5 * vn(x * .9, y * .05 - T * 2.4, 50) + .3 * vn(x * 1.9, y * .1 - T * 3.7, 52) + .2 * vn(x * 3.8, y * .2 - T * 5.3, 53);
-          const colB = .7 + .3 * vn(x * .3, 3.3, 54);                               // some columns run fuller than others
-          const dl = px - fallL(py), dr = fallR(py) - px;
-          let s = .06 + 1.02 * Math.pow(v * colB, 1.45);
-          s *= .68 + .32 * sm(0, 60, dl);                                           // the left side lies in the cliff's shadow
-          if (Math.min(dl, dr) < 10) s *= .75 + .025 * Math.min(dl, dr);
-          s = clamp(s + .25 * sm(LIP + 26, LIP, py) + .25 * sm(560, 700, py));    // white at the lip and where it breaks into spray
-          r = mix(mix(92, 64, spring), mix(236, 238, spring), s);
-          g = mix(mix(118, 116, spring), mix(242, 246, spring), s);
-          b = mix(mix(178, 198, spring), mix(252, 255, spring), s);
+        iceA[i] = 0;
+        if (K === 5) {                                                             // the falls: thin streaks rushing down
+          const py = (y + .5) * PX, px = (x + .5) * PX, dl = px - fallL(py), dr = fallR(py) - px;
+          const v = .62 * vn(x * 1.7, y * .05 - T * 2.6, 50) + .38 * vn(x * 3.3 + 50, y * .09 - T * 3.9, 52);
+          const low = sm(gp(590), gp(720), y);                                    // lower down the streaks blur into spray
+          let s = clamp(.52 + (v - .5) * 1.9 * (1 - .7 * low)) * (.78 + .3 * vn(x * .28, 3.3, 54));
+          s *= .78 + .22 * sm(0, 60, dl);                                         // the left side lies in the cliff's shadow
+          s = clamp(s + .35 * sm(LIP + 24, LIP, py) + .3 * low);
+          ramp(FALLC.w, s, cA); ramp(FALLC.s, s, cB);
+          const th = sm(0, 16, Math.min(dl, dr) + 10 * (vn(y * .08 - T * 2, x * .7, 57) - .5));   // thin, broken edges show the rock
+          const a = .4 + .6 * th;
+          r = mix(r, mix(cA[0], cB[0], spring), a); g = mix(g, mix(cA[1], cB[1], spring), a); b = mix(b, mix(cA[2], cB[2], spring), a);
           tr = .55; tg = .62; tb = .92;
-        } else if (K === 7) {                                                      // water: ripples moving downstream
-          const w = Math.pow(Math.max(0, Math.sin(y * .9 - T * 3 + Math.sin(x * .2 + T) * 1.5)), 6);
-          r += 40 * w; g += 40 * w; b += 30 * w;
+        } else if (K === 7) {                                                      // water
+          if (!pool[i]) {                                                          // the stream: streaks and glints running downstream
+            const w = vn(x * .45, y * .32 - T * 3, 58), gl = vn(x * .7 + T * .4, y * .6 - T * 2.4, 59);
+            const s = (w - .5) * 40 + (gl > .72 ? 46 * sm(.72, .8, gl) : 0);
+            r += s; g += s; b += s * .8;
+          }
+          // winter: ice grows in from the banks; the pool stays open where the falls strike it
+          const px = (x + .5) * PX;
+          const reach = inward[i] / (pool[i] ? 9 : 5) + (pool[i] ? 1.1 * sm(150, 40, Math.abs(px - 400)) : 0);
+          const ia = sm(0, 1, (winter - reach) / .22);
+          if (ia > 0) {
+            const gr = hash(x, y, 404), gn = gr > .78 ? 1.06 : gr < .2 ? .95 : 1;
+            let ir = ICE[0] * gn, ig = ICE[1] * gn, ib = ICE[2] * gn;
+            if (crack[i]) { ir *= .78; ig *= .82; ib *= .9; }
+            const ly = lying[i]; ir = mix(ir, 244, ly); ig = mix(ig, 246, ly); ib = mix(ib, 252, ly);
+            r = mix(r, ir, ia); g = mix(g, ig, ia); b = mix(b, ib, ia);
+            iceA[i] = ia;
+          }
           tr = .4; tg = .46; tb = .78;
         }
+        // sunlight: slow beams fanning down from the upper left
+        if (day > 0 && sunF[i] > 0) {
+          const a = sunA[i];
+          let bm = .5 + .5 * Math.sin(a * 78 + .9 * drift) * Math.sin(a * 41 - .7 * drift);
+          bm = sm(.3, .72, bm) * (.85 + .15 * Math.sin(T * .9));
+          const L = bm * (.88 + .24 * vn(x * .08 - T * .25, y * .08, 60)) * sunF[i] * day * (.35 + .65 * spring);
+          r += 84 * L; g += 58 * L; b += 18 * L;
+        }
         const m = mistShape[i];                                                    // mist at the foot of the falls
+        mistA[i] = 0;
         if (m > 0) {
           const nz = .65 * vn(x * .09 + T * .25, y * .13 - T * .4, 51) + .35 * vn(x * .2 - T * .3, y * .25 - T * .5, 55);
-          const a = clamp(sm(.15, .7, m * (.5 + .8 * nz)) * .9);                  // billowing, cloud-like edge
-          r = mix(r, 232, a); g = mix(g, 238, a); b = mix(b, 248, a);
-          tr = mix(tr, .68, a); tg = mix(tg, .74, a); tb = mix(tb, .96, a);   // the mist stays pale in moonlight
+          const a = clamp(sm(.15, .7, m * (.5 + .8 * nz)) * .82);                 // billowing, cloud-like edge
+          r = mix(r, 208, a); g = mix(g, 220, a); b = mix(b, 244, a);
+          tr = mix(tr, .5, a); tg = mix(tg, .58, a); tb = mix(tb, .86, a);
+          mistA[i] = a;
         }
         if (night > 0) {
           const ds = K === 8 ? mix(.62, .3, spring) : .62;                                         // moonlight drains the colour (the blossom keeps some)
           const L = .3 * r + .55 * g + .15 * b, dr = mix(r, L, ds), dg = mix(g, L, ds), db = mix(b, L, ds);
-          r = mix(r, dr * tr * 1.1 + 5, night); g = mix(g, dg * tg * 1.1 + 7, night); b = mix(b, db * tb * 1.1 + 20, night);
-          if (rim[i] && hash(x, y, 7) > .4) { r += 30 * night; g += 24 * night; b += 40 * night; }
+          r = mix(r, dr * tr * 1.05 + 3, night); g = mix(g, dg * tg * 1.05 + 5, night); b = mix(b, db * tb * 1.05 + 16, night);
+          if (rim[si] && hash(x, y, 7) > .4) { r += 30 * night; g += 24 * night; b += 40 * night; }
         }
         buf[k3] = r; buf[k3 + 1] = g; buf[k3 + 2] = b;
         glowBuf[i] = 0;
       }
+    }
+    // the pool mirrors the falls above it, rippled sideways; less where it is frozen or misty
+    for (let y = WL; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!pool[i]) continue;
+      const far = y - WL, wob = Math.round((.5 + .03 * far) * Math.sin(y * .9 - T * 3.1));
+      const my = 2 * WL - y - 1, mx = clamp(x + wob, 0, W - 1);
+      if (my < 0) continue;
+      const j = (my * W + mx) * 3, k3 = i * 3;
+      const rv = (vn(x * .3 + T * .3, y * 2.4 - T * 1.5, 61)), shade = rv > .72 ? 1.1 : rv < .26 ? .9 : 1;
+      const a = .55 * (1 - iceA[i]) * (1 - mistA[i]);
+      buf[k3] = mix(buf[k3], buf[j] * .92 * shade, a); buf[k3 + 1] = mix(buf[k3 + 1], buf[j + 1] * .95 * shade, a); buf[k3 + 2] = mix(buf[k3 + 2], buf[j + 2] * shade, a);
     }
     // night sky: moon and stars (only where the sky shows)
     if (night > .02) {
@@ -539,15 +696,21 @@
         const tw = .55 + .45 * Math.sin(T * (1 + 2 * hash(s, 3, 80)) + s);
         put(x, y, 240, 242, 255, night * tw);
       }
-      for (let y = Math.floor(MY - MR - 6); y <= MY + MR + 6; y++) for (let x = Math.floor(MX - MR - 6); x <= MX + MR + 6; x++) {
+      for (let y = Math.floor(MY - MR - 16); y <= MY + MR + 16; y++) for (let x = Math.floor(MX - MR - 16); x <= MX + MR + 16; x++) {
         if (x < 0 || y < 0 || x >= W || y >= H) continue;
         const d = Math.hypot(x + .5 - MX, y + .5 - MY), i = y * W + x;
         if (kind[i] !== 0) continue;
-        if (d < MR) { const crater = vn(x * .6, y * .6, 81) > .62 ? .9 : 1; put(x, y, 246 * crater, 244 * crater, 232 * crater, night); glowBuf[i] += night; }
-        else if (d < MR + 6) put(x, y, 190, 200, 240, night * .35 * (1 - (d - MR) / 6));
+        if (d < MR) {                                                              // its face: pale grey seas on a bright disc
+          const sea = vn(x * .5 + 3, y * .5, 81) > .58;
+          if (sea) put(x, y, 170, 176, 194, night); else put(x, y, 250, 248, 238, night);
+          glowBuf[i] += night * .8;
+        } else put(x, y, 158, 184, 255, night * .42 * Math.exp(-(d - MR) / 4.3));   // a soft halo
       }
     }
+    meteor(t, night * winter, put, (x, y) => skyMask[y * W + x] && !kind[y * W + x]);
     birds(T, t, spring * (1 - night), put);
+    afloat(T, t, spring * (1 - night), put);
+    butterfly(t, spring * (1 - night), put);
     counts.spray = spray(T, put);
     const fl = snowflakes(T, P.snow, put), pe = petals(T, t, P.petals, put), ff = fireflies(T, P.flies, put, glow);
     counts.third = P.snow > .5 ? `snowflakes ${fl}` : P.spring > .5 && night < .5 ? `petals ${pe}` : P.flies > .5 ? `fireflies ${ff}` : 'stars 130';
