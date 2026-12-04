@@ -126,6 +126,12 @@ These came from studying how a reference renders a waterfall scene (an array-per
   - Day colour in shadow: the same hue, darker (`r·.6, g·.55, b·.6 + 18`). Shade it cool (`r·.34 + 12, g·.4 + 22, b·.5 + 90`) only in a ~40 px strip by the falls. An all-blue shade read as a flat cut-out.
   - Night: give the shaded side a lower moonlight factor (`.4`) than the moonlit face, so the corner stays darker at night too.
   - Record the shade in a map and keep sunbeams out of it.
+- **Night that keeps its colours** (2026-12-04, replaced the navy→silver ramp; user: "improve day and night light like the video"):
+  - Remapping every dot onto one navy ramp made the night monochrome lavender. The reference keeps hues: blossom pink-violet, grass dark green, rock grey-brown, only darker and bluer.
+  - Per dot: `v = clamp(L^1.25 · moonlight)`. Desaturate toward grey by a per-material amount (keep 90% for blossom, 60% for greens, 40% otherwise). Then multiply by `(.3 + .9·v)` and a blue tint `(.5, .6, .7)`, plus a tiny ambient `(+4, +7, +18)`.
+  - Rock and falls are duller (moonlight ×.5 and ×.8; rock base .2). Ledges on the shaded wall get low moonlight (.85), so they don't glow like dashes.
+  - Sky at night: its own navy gradient `(8,12,36) → (30,40,92)` toward the horizon, clouds only faintly lighter.
+- **Day sun on a wall:** brighten the sunlit face toward the sun's corner (`+.16·sm(460, 120, py)·(1 − px/330)`) and use a lighter peach ramp. A uniformly lit wall in saturated orange looked flat next to the reference.
 - **Ivy that reads like the reference:** a sagging garland under the rim (`y = rim + 36·sin(π·t)`, 5–7 px thick); 4–5 hanging clumps of different lengths (30–150 px), thick at the top and tapering to a tip; boughs drooping in from the frame edge (`y = y0 + 30·t²`, 9 → 3 px thick). Spring uses the leaf ramp. Winter puts snow on the tops and the lit side and dark green underneath. Evenly spaced thin strands read as a curtain or barcode.
 - **Sunbeams on a coloured wall:** keep them faint in winter (`× (.12 + .88·spring)`, `+56/+40/+14`) or a muted red wall turns saturated orange.
 - **Twigs from a measured list:** ~12 short strokes (25–30 px) placed where the reference shows them, dark `(52,34,38)`, 1–2 dots wide (`segDist < 2.2 px` on a 3-px grid), hidden only under the brightest tone. Generated fork trees made X-shaped crosses everywhere.

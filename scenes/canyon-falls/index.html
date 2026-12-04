@@ -207,7 +207,7 @@
   // ---- rock: large blocks in gently sloping strata, a few flat tones per block (like a pixel painting) ----
   const ROCKP = {      // five tones each: joint, shadow, mid, lit, highlight
     L: { w: [[70, 44, 64], [128, 74, 84], [176, 104, 100], [212, 138, 120], [236, 178, 156]],     // left wall, in the sun
-         s: [[96, 52, 46], [168, 96, 62], [210, 134, 78], [236, 170, 100], [250, 206, 142]] },
+         s: [[110, 62, 50], [180, 110, 72], [222, 152, 98], [242, 186, 128], [252, 222, 174]] },   // peach, as in the reference's sun
     R: { w: [[34, 30, 62], [64, 56, 98], [94, 84, 130], [122, 112, 160], [156, 146, 190]],       // right wall, in shade
          s: [[32, 30, 60], [60, 56, 98], [88, 84, 134], [116, 112, 164], [150, 146, 194]] }
   };
@@ -250,6 +250,7 @@
       s = .78 - .5 * Math.pow(fS, 1.6) + .12 * Math.exp(-(((fS - .22) / .14) ** 2)) + .3 * (lump - .5) + .1 * (hash(rowS, side2 ? 1 : 0, 149) - .5);
       s += .26 * (fbm(px * .006, py * .006, 151) - .5);                             // big rounded masses across the face
       if (!season) s -= .12;                                                          // the winter face is duller, as on the reference
+      else s += .16 * sm(460, 120, py) * (1 - px / 330);                            // spring sun: brightest up toward the upper left
       s += .1 * (1 - px / 300) + (fbm(px * .05, py * .05, 146) - .5) * .12;
       ML = .5 + .55 * (1 - fS);                                                        // slab tops catch the moon
       const lip = vn(px * .03, rowS * 3.1 + (side2 ? 5 : 0), 145) > (season ? .62 : .38);
@@ -278,7 +279,7 @@
     }
     tones(P, s + (r1 - .5) * .04, o);
     if (ledge) {                                                                   // snow (winter) or grass (spring) on a ledge
-      ML = 1.45;
+      ML = side ? .85 : 1.3;                                                        // the shaded right wall's ledges stay dim at night
       const t = C_TMP2;
       season ? ramp(MOSS, .35 + .5 * r1, t) : ramp(SNOWR, .62 + .38 * r1 - .25 * side, t);
       const a = season ? (r1 > .35 ? .85 : 0) : 1;
@@ -750,7 +751,6 @@
   const FALLC = { w: lut([[0, [100, 120, 170]], [.3, [140, 160, 206]], [.6, [186, 202, 234]], [.85, [224, 232, 248]], [1, [248, 250, 255]]]),
                   s: lut([[0, [90, 130, 190]], [.3, [138, 172, 220]], [.6, [186, 208, 238]], [.85, [222, 234, 250]], [1, [250, 252, 255]]]) };
   const ICE = [206, 216, 238];
-  const NIGHT = lut([[0, [6, 9, 28]], [.35, [30, 40, 92]], [.65, [78, 100, 172]], [1, [208, 220, 252]]]);   // moonlight: navy → silver
   const wind = T => .7 * Math.sin(T * .8) + .35 * Math.sin(T * 2.1 + 1.3) + .25 * Math.sin(T * .31 + 2);
   const cA = [0, 0, 0], cB = [0, 0, 0];
   const mistA = new Float32Array(N), iceA = new Float32Array(N);
@@ -844,11 +844,18 @@
           }
         }
         if (night > 0) {                                                           // moonlight: navy shadows, silver where the moon reaches
+          // the colours stay (blossom pinkish, grass dark green, rock grey-brown), only darker and bluer, as on the reference
           const L = (.3 * r + .55 * g + .15 * b) / 255;
-          const v = clamp(Math.pow(L, 1.6) * mix(moonL[si], .95, mistA[i]) * 1.02 * (1 - .22 * mistA[i]));   // mist glows a soft mid-blue
-          ramp(NIGHT, v, cA);
-          const keep = K === 8 ? mix(.1, .35, spring) : .1;                        // a little of the day colour survives (more in the blossom)
-          const nr = mix(cA[0], r * .5, keep), ng = mix(cA[1], g * .5, keep), nb = mix(cA[2], b * .6, keep);
+          let nr, ng, nb;
+          if (K === 0) {                                                           // sky: deep navy, a little lighter toward the horizon
+            const hy = clamp(y / gp(300)), c = L * L;
+            nr = mix(8, 30, hy) + 40 * c; ng = mix(12, 40, hy) + 46 * c; nb = mix(36, 92, hy) + 64 * c;
+          } else {
+            const v = clamp(Math.pow(L, 1.25) * mix(moonL[si], .95, mistA[i]) * (K === 5 ? .8 : K === 1 || K === 2 ? .5 : 1));   // moonlight this dot returns (rock and falls a little duller)
+            const sat = K === 8 ? .9 : K === 6 || K === 10 || K === 4 || K === 11 ? .6 : .4;   // blossom and greens keep more colour
+            const gl = L * 255, k = (K === 1 || K === 2 ? .2 : .3) + .9 * v;
+            nr = mix(gl, r, sat) * .5 * k + 4; ng = mix(gl, g, sat) * .6 * k + 7; nb = mix(gl, b, sat) * .7 * k + 18;
+          }
           r = mix(r, nr, night); g = mix(g, ng, night); b = mix(b, nb, night);
           if (rim[si] && hash(x, y, 7) > .4) { r += 30 * night; g += 24 * night; b += 40 * night; }
         }
