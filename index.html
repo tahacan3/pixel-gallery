@@ -72,6 +72,12 @@
     for (const e of entries) e.target.style.setProperty('--s', e.contentRect.width / e.target.dataset.w);
   });
   document.querySelectorAll('.frame').forEach(f => ro.observe(f));
+
+  // previews out of view stop drawing (they share the page's thread, so each running one slows the others)
+  const io = new IntersectionObserver(entries => {
+    for (const e of entries) { try { e.target.contentWindow.__hold = !e.isIntersecting; } catch (_) {} }
+  });
+  document.querySelectorAll('.frame iframe').forEach(f => io.observe(f));
 </script>
 </body>
 </html>

@@ -163,20 +163,22 @@
   const NB = BW * BH, NL = LAMPS.length;
   const unlit = new Float32Array(NB), albedo = new Float32Array(NB), lights = LAMPS.map(() => new Float32Array(NB));
   const kind = new Uint8Array(NB);
-  for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) {
+  const LC = LAMPS.map(lampC);
+  for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) bakeDot(x, y);
+  function bakeDot(x, y) {                  // one pixel (a function of its own, so the engine optimizes it once)
     const i = y * BW + x;
     kind[i] = surface((x + .5) * BP, (y + .5) * BP);
     for (let sy = 0; sy < 2; sy++) for (let sx = 0; sx < 2; sx++) {          // 2×2 samples per pixel: smooth edges
       const px = x * BP + .5 + sx, py = y * BP + .5 + sy, K = surface(px, py), [v, a] = material(K, px, py);
       unlit[i] += v / 4; albedo[i] += a / 4;
       const lp = K >= 12 ? lampPart(px, py) & 15 : -1;
-      LAMPS.forEach((L, k) => {
-        const [lx, , w, h, postX, foot] = L, [cx, cy] = lampC(L);
+      for (let k = 0; k < NL; k++) {
+        const L = LAMPS[k], lx = L[0], w = L[2], h = L[3], postX = L[4], foot = L[5], cx = LC[k][0], cy = LC[k][1];
         let l = 0;
         if (K === 12) l = lp === k ? (postX === lx ? 190 : 255) : 0;          // the glass itself glows (the near one is frosted, softer)
         else {
           const d = Math.hypot(px - cx, (py - cy) * 1.05), reach = 8 + h * 2.4;
-          l = a * 150 * clamp(h / 24, .45, 1.2) * Math.exp(-Math.pow(d / reach, 1.15));   // light stays close to the lamp; small far lamps are dimmer
+          if (d < reach * 7) l = a * 150 * clamp(h / 24, .45, 1.2) * Math.exp(-Math.pow(d / reach, 1.15));   // light stays close to the lamp; small far lamps are dimmer (beyond 7× reach it is < .02)
           if (lp === k) l *= 1.5;
           const onBridge = K === 2 || K === 3 || K === 9 || K === 10 || K === 11;
           if (onBridge && k >= 5 && postX !== lx) {                             // the nearer bridge lamps light the stone around their feet
@@ -195,7 +197,7 @@
           }
         }
         lights[k][i] += l / 4;
-      });
+      }
     }
   }
   // water cells of the letter grid (rings) and water pixels of the picture (reflections)
@@ -267,7 +269,7 @@
   const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
   let K = 1;
   function build() {
-    const dpr = window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);
+    const dpr = THUMB ? .75 : window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);   // a preview is shown small
     K = s * dpr;
     cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
     cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
@@ -502,8 +504,9 @@
   let fpsN = 0, fpsT = performance.now(), fps = 0;
   window.__seek = (s, p = false) => { tsim = s; paused = p; };
   function frame(now) {
+    if (window.__hold) { last = now; requestAnimationFrame(frame); return; }      // a gallery preview out of view
     acc += now - last; last = now;
-    if (acc >= 32) {
+    if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const t = render(tsim);
       MUSIC.setLight(counts.lamps / 8);

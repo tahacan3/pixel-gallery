@@ -95,7 +95,7 @@
   const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
   let K = 1;
   function build() {
-    const dpr = window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);
+    const dpr = THUMB ? .75 : window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);   // a preview is shown small
     K = s * dpr;
     cv.width = gl.width = Math.round(VW * K); cv.height = gl.height = Math.round(VH * K);
     cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
@@ -370,8 +370,9 @@
   let fpsN = 0, fpsT = performance.now(), fps = 0;
   window.__seek = (s, p = false) => { tsim = s; paused = p; };
   function frame(now) {
+    if (window.__hold) { last = now; requestAnimationFrame(frame); return; }      // a gallery preview out of view
     acc += now - last; last = now;
-    if (acc >= 32) {
+    if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const t = render(tsim);
       MUSIC.setColour(counts.colours > 0 ? 1 : 0);
