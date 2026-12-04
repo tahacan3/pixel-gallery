@@ -194,6 +194,10 @@ These came from studying how a reference renders a waterfall scene (an array-per
   - Read event timing from the reference's HUD (counts per frame) rather than by eye: the sleet thinned from 18 to 19.1 s, not at 17.3 s as first noted.
   - A **median of ~40 frames** (10 s at 4 fps) removes the falling snow and leaves the static picture to measure; apply gamma .35–.5 to see dark structure; a frame with the lights off shows the shapes without glow.
   - Track a moving light by subtracting the median frame and finding the brightest 9×9 window per frame (car: x 290 → 720 in .95 s, `x = mix(290, 720, s^1.45)`).
+  - **Tune light with a difference grid, not by eye** (second pass, after "fix it" with no details): blur both frames (box 14 px), print `ours − reference` on a 60×80 px grid at 3–4 moments, including one with the lights off. Lights-off differences show the unlit base values; lights-on differences show where lamp light is missing or too much. Mean absolute difference went 6.5 → 3.8 (lights off) and 11.9 → 10.5 (on). It found what eyes missed: the quay edge sat too far right, the bridge end near the quay is lit in the reference, the near lamp's haze spread too wide, far small lamps were too bright (scale gain by `clamp(h/24, .45, 1.2)`), and one lamp's reflection should be hidden behind the bridge.
+  - Pools of light where a lamp stands: an ellipse around the post foot (`rx ≈ 4.5·h`, `ry ≈ 1.4·h`) only on the surface it stands on; a frosted near lantern glows at ~190, not 255.
+  - Letters on lit stone: a full ramp made rows of `>>>>` and `====`; a stroke-only ramp (`` .`',-:;/\|1!i ``, also sorted by measured ink) gives the reference's scratchy stone texture.
+  - Edges measured from a median frame: per row, walk from the bright side until brightness drops below 60% of the reference level, then fit a line (quay: `y = 800 − .586·(x − 176)`).
   - Glyph atlas: each letter drawn once at the device scale into one strip; `drawImage` from it per cell. Rebuild it on resize. With ~6,000 letters per frame the whole frame stays at ~14–18 ms.
 
 ## 4d. Glyph, palette and halftone techniques (studied 2026-12-04, written in our own code)
