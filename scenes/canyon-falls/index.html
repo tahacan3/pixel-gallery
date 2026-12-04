@@ -208,8 +208,6 @@
   const ROCKP = {      // five tones each: joint, shadow, mid, lit, highlight
     L: { w: [[70, 44, 64], [128, 74, 84], [176, 104, 100], [212, 138, 120], [236, 178, 156]],     // left wall, in the sun
          s: [[96, 52, 46], [168, 96, 62], [210, 134, 78], [236, 170, 100], [250, 206, 142]] },
-    I: { w: [[48, 40, 80], [80, 64, 110], [108, 90, 136], [134, 114, 160], [162, 146, 188]],      // its inner face, in shade
-         s: [[54, 42, 78], [90, 70, 118], [120, 96, 148], [148, 122, 172], [176, 154, 198]] },
     R: { w: [[34, 30, 62], [64, 56, 98], [94, 84, 130], [122, 112, 160], [156, 146, 190]],       // right wall, in shade
          s: [[32, 30, 60], [60, 56, 98], [88, 84, 134], [116, 112, 164], [150, 146, 194]] }
   };
@@ -238,41 +236,32 @@
   }
   function rockColour(x, y, px, py, dFall, side, season, r1, o) {
     const sk = season ? 's' : 'w';
-    let s, ledge = 0, P;
+    let s, ledge = 0, P, shade = 0;
     if (side === 0) {
-      const edge = curve(EDGE_L, py), inner = px > edge;
-      const u = py - .14 * px + 20 * (fbm(px * .01, py * .008, 140) - .5);         // strata dip toward the falls, wavy
-      const BH = 40 + 26 * hash(Math.floor(u / 52), 9, 141);
-      const row = Math.floor(u / BH), f = (u - row * BH) / BH;                     // f: 0 at a band's top → 1 at its foot
-      const lipOn = vn(px * .055, row * 3.1, 145) > .52;
-      if (!inner) {
-        P = ROCKP.L[sk];
-        // stacked sandstone slabs bulging outward (as on the reference): lit top, darker belly, a dark crevice under each;
-        // one deep vertical crevice, across which the slab lines do not line up
-        const crack1 = 66 + 8 * Math.sin(py * .021) + 6 * (vn(py * .03, 4, 142) - .5);
-        const side2 = px > crack1;
-        let v = py - .08 * px + (side2 ? 17 : 0) + 30 * (fbm(px * .007, py * .006, 140) - .5);   // wavy strata
-        v += 14 * (vn(px * .02, Math.floor(v / 50) * 1.7, 148) - .5);                // lumps shift up and down along a slab
-        const SH = 38 + 30 * hash(Math.floor(v / 64), 9, 141), rowS = Math.floor(v / SH), fS = (v - rowS * SH) / SH;   // uneven thickness
-        const lump = vn(px * .018, rowS * 3.7 + (side2 ? 9 : 0), 143);                    // each slab bulges in lumps along its length
-        s = .78 - .5 * Math.pow(fS, 1.6) + .12 * Math.exp(-(((fS - .22) / .14) ** 2)) + .3 * (lump - .5) + .1 * (hash(rowS, side2 ? 1 : 0, 149) - .5);
-        s += .26 * (fbm(px * .006, py * .006, 151) - .5);                           // big rounded masses across the face
-        if (!season) s -= .12;                                                        // the winter face is duller, as on the reference
-        s += .1 * (1 - px / 300) + (fbm(px * .05, py * .05, 146) - .5) * .12;
-        ML = .5 + .55 * (1 - fS);                                                      // slab tops catch the moon
-        s -= .34 * sm(80, 0, edge - px) * sm(190, 300, py);                         // turning into the shaded corner
-        const lip = vn(px * .03, rowS * 3.1 + (side2 ? 5 : 0), 145) > (season ? .62 : .38);
-        if (Math.abs(px - crack1) < 3.2 && py > 120 && py < 420) { s = .06; ML = .3; }
-        else if (fS > .9 && vn(px * .04, rowS * 2.1, 147) > .25) { s = .12; ML = .3; }   // the crevice under a slab
-        else if (fS < .1 && lip) ledge = 1;                                         // snow (or moss) on a slab's top
-      } else {
-        P = ROCKP.I[sk];
-        const c = vor(px, py * .5, 30, 40, 149);
-        s = .48 + facet(c, 150, -.7, -.3, .18) + .25 * (vn(px * .12, py * .015, 146) - .5) + .15 * sm(30, 0, px - edge) - .2 * sm(30, 0, dFall);
-        ML = .95 + facet(c, 150, .7, -.5, .3);                                         // it faces the falls and the moon
-        if (f < .06 && lipOn) ledge = 1;
-        else if (f < .13 && lipOn) s -= .2;
-      }
+      P = ROCKP.L[sk];
+      // stacked sandstone slabs bulging outward (as on the reference): lit top, darker belly, a dark crevice under each;
+      // one deep vertical crevice, across which the slab lines do not line up
+      const crack1 = 66 + 8 * Math.sin(py * .021) + 6 * (vn(py * .03, 4, 142) - .5);
+      const side2 = px > crack1;
+      let v = py - .08 * px + (side2 ? 17 : 0) + 30 * (fbm(px * .007, py * .006, 140) - .5);   // wavy strata
+      v += 14 * (vn(px * .02, Math.floor(v / 50) * 1.7, 148) - .5);                // lumps shift up and down along a slab
+      const SH = 38 + 30 * hash(Math.floor(v / 64), 9, 141), rowS = Math.floor(v / SH), fS = (v - rowS * SH) / SH;   // uneven thickness
+      const lump = vn(px * .018, rowS * 3.7 + (side2 ? 9 : 0), 143);                    // each slab bulges in lumps along its length
+      s = .78 - .5 * Math.pow(fS, 1.6) + .12 * Math.exp(-(((fS - .22) / .14) ** 2)) + .3 * (lump - .5) + .1 * (hash(rowS, side2 ? 1 : 0, 149) - .5);
+      s += .26 * (fbm(px * .006, py * .006, 151) - .5);                             // big rounded masses across the face
+      if (!season) s -= .12;                                                          // the winter face is duller, as on the reference
+      s += .1 * (1 - px / 300) + (fbm(px * .05, py * .05, 146) - .5) * .12;
+      ML = .5 + .55 * (1 - fS);                                                        // slab tops catch the moon
+      const lip = vn(px * .03, rowS * 3.1 + (side2 ? 5 : 0), 145) > (season ? .62 : .38);
+      if (Math.abs(px - crack1) < 3.2 && py > 120 && py < 420) { s = .06; ML = .3; }
+      else if (fS > .9 && vn(px * .04, rowS * 2.1, 147) > .25) { s = .12; ML = .3; }   // the crevice under a slab
+      else if (fS < .1 && lip) ledge = 1;                                           // snow (or moss) on a slab's top
+      // toward the falls the wall turns away from the sun: the same rock continues into a soft shadow
+      // whose edge wanders with the slabs (each slab sticks out a little further into the light)
+      const edge = curve(EDGE_L, py) + 8 * (vn(py * .03, 7, 152) - .5) + 6 * (hash(rowS, 3, 153) - .5) + 5 * (lump - .5);
+      shade = sm(edge - 12, edge + 18, px);
+      SHD = shade;
+      s -= .12 * sm(edge - 50, edge - 12, px) * (1 - shade);                          // a little darker as it turns
     } else {
       P = ROCKP.R[sk];
       const u = py + .08 * (px - 480) + 24 * (fbm(px * .008, py * .006, 150) - .5);
@@ -295,14 +284,21 @@
       const a = season ? (r1 > .35 ? .85 : 0) : 1;
       o[0] = mix(o[0], t[0], a); o[1] = mix(o[1], t[1], a); o[2] = mix(o[2], t[2], a);
     }
+    if (shade > 0) {                                                               // in shadow: the same warm rock, darker; only a thin
+      const cool = sm(40, 0, dFall);                                               // strip right by the falls turns blue
+      const ao = 1 - .25 * cool;
+      const cr = mix(o[0] * .6, o[0] * .34 + 12, cool) * ao, cg = mix(o[1] * .55, o[1] * .4 + 22, cool) * ao, cb = mix(o[2] * .6 + 18, o[2] * .5 + 90, cool) * ao;
+      o[0] = mix(o[0], cr, shade); o[1] = mix(o[1], cg, shade); o[2] = mix(o[2], cb, shade);
+      ML = mix(ML, .4, shade);                                                     // at night, darker than the moonlit face
+    }
     const hz = .32 * sm(46, 0, dFall) + .5 * sm(440, 700, py);                    // spray beside the falls, haze toward the foot
     const hc = season ? [172, 194, 226] : [170, 174, 216];
     o[0] = mix(o[0], hc[0], hz); o[1] = mix(o[1], hc[1], hz); o[2] = mix(o[2], hc[2], hz);
   }
   const C_TMP2 = [0, 0, 0];
   // moonlight per dot (set while painting winter): ~.3 in deep shade, 1 open, ~1.4 on snow facing up
-  let ML = 1;
-  const moonL = new Float32Array(N);
+  let ML = 1, SHD = 0;                                                            // SHD: how much the left wall's dot is in shadow
+  const moonL = new Float32Array(N), shadeMap = new Float32Array(N);
 
   function paint(season, out) {          // season: 0 winter, 1 spring
 
@@ -310,7 +306,7 @@
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x, k3 = i * 3, px = (x + .5) * PX, py = (y + .5) * PX, r1 = hash(x, y, 1);
       let K = 0;
-      ML = 1;
+      ML = 1; SHD = 0;
       const gTop = curve(GROUND, px), fl = fallL(py), fr = fallR(py), lt = curve(LTOP, px), rt = px >= 486 ? curve(RTOP, px) : 1e9;
       // sky gradient + soft clouds
       const sv = clamp(py / 160), sky = SKY[sk];
@@ -516,7 +512,7 @@
         }
       } else if (br === 1) { K = 12; ML = .35; o[0] = 76; o[1] = 50; o[2] = 44; }
       kind[i] = K;
-      if (!season) moonL[i] = ML;
+      if (!season) { moonL[i] = ML; shadeMap[i] = SHD; }
       out[k3] = o[0]; out[k3 + 1] = o[1]; out[k3 + 2] = o[2];
     }
   }
@@ -818,11 +814,11 @@
           }
         }
         // sunlight: slow beams fanning down from the upper left
-        if (day > 0 && sunF[i] > 0 && K !== 9 && K !== 12) {                       // (the bench and trunk keep their own wood colour)
+        if (day > 0 && sunF[i] > 0 && K !== 9 && K !== 12 && shadeMap[si] < .9) {                       // (the bench and trunk keep their own wood colour)
           const a = sunA[i];
           let bm = .5 + .5 * Math.sin(a * 78 + .9 * drift) * Math.sin(a * 41 - .7 * drift);
           bm = sm(.3, .72, bm) * (.85 + .15 * Math.sin(T * .9));
-          const L = bm * (.88 + .24 * vn(x * .08 - T * .25, y * .08, 60)) * sunF[i] * day * (.12 + .88 * spring);   // faint in winter
+          const L = bm * (.88 + .24 * vn(x * .08 - T * .25, y * .08, 60)) * sunF[i] * day * (.12 + .88 * spring) * (1 - shadeMap[si]);   // faint in winter, none in shadow
           r += 56 * L; g += 40 * L; b += 14 * L;
         }
         const m = mistShape[i];                                                    // a faint haze at the foot of the falls
