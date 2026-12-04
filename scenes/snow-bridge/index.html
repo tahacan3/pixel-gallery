@@ -81,7 +81,7 @@
   const topY = x => TOP[x < 0 ? 0 : x > VW ? VW : Math.round(x)];
   const parH = x => mix(30, 20, x / VW);                          // parapet height
   const waterY = x => mix(492, 590, x / 610);                     // where the bridge stands in the river
-  const quayY = x => 860 - .723 * (x - 175);                      // edge of the snowy quay; the quay lies below it
+  const quayY = x => 800 - .586 * (x - 176);                      // edge of the snowy quay; the quay lies below it
   const railY = x => 650 - .287 * x;                              // top rail of the quay railing
   const rail2Y = x => railY(x) + mix(72, 22, x / 700);            // the lower rail
   const RAIL_POSTS = [180, 428, 547, 620, 690];
@@ -90,7 +90,7 @@
   const ARCHES = [[118, 88, 432, 2, -34], [405, 158, 472, 2.8, 44]];   // centre x, half-width, crown y, squareness, barrel shift
   // lamps: lantern x, roof tip y, lantern width, lantern height, post x, post foot y; far → near, the order they go out
   const LAMPS = [[12, 336, 7, 11, 33, 402], [70, 302, 9, 14, 93, 394], [210, 330, 7, 12, 197, 394], [322, 308, 8, 13, 308, 394],
-                 [207, 250, 13, 20, 237, 394], [510, 288, 11, 15, 495, 410], [447, 200, 19, 28, 477, 412], [663, 83, 30, 52, 663, 552]];
+                 [207, 250, 13, 20, 237, 394], [510, 289, 8, 15, 495, 410], [447, 200, 19, 32, 477, 412], [663, 83, 30, 52, 663, 552]];
   const OFF_AT = LAMPS.map((_, k) => 17.45 + k * .21);            // the lamps go out, far to near
   const FAR_LIGHTS = [[150, 370, 0], [292, 378, 2]];               // two distant lights on the far bank: x, y, lamp they follow
   const lampC = ([lx, tip, w, h]) => [lx, tip + h * .45 + h / 2];  // centre of the glowing glass
@@ -144,16 +144,16 @@
     switch (K) {
       case 0: return [3 + 9 * sm(80, 380, py) + 3 * n, .1];
       case 1: { const b = Math.floor((px + 13) / 46); return [10 + 6 * hash(b, 3, 40) + 3 * n, .16]; }
-      case 2: return [20 + 9 * n + 4 * fbm(px * .06, py * .02, 23), .5];
-      case 3: return [40 + 10 * n, .95];
+      case 2: return [13 + 8 * n + 4 * fbm(px * .06, py * .02, 23), .5];
+      case 3: return [32 + 10 * n, .95];
       case 4: return [3 + 3 * vn(px * .03, py * .3, 24), .06];
       case 5: return py < railY(px) + mix(3.5, 1.5, px / 700) ? [70, 1] : [40, .8];
-      case 6: return [25 + 8 * fbm(px * .008, py * .02, 25) + 5 * sm(860, 520, py), 1];
+      case 6: return [15 + 6 * fbm(px * .008, py * .02, 25) + 4 * sm(860, 520, py), 1];
       case 7: return [34, .7];
       case 8: return [8 + 4 * n - 5 * sm(0, 30, py - waterY(px) + 30), .1];
-      case 9: { const cx = ARCHES[px < 230 ? 0 : 1][0], a = Math.atan2(waterY(cx) - py, px - cx); return [30 + 10 * n - (hash(Math.floor(a * 30), 2, 27) > .8 ? 8 : 0), .6]; }   // voussoirs
-      case 10: { let d = 1; for (const [cx, hw] of ARCHES) d = Math.min(d, Math.abs(Math.abs(px - cx) - hw) / 50); return [16 + 18 * (1 - clamp(d)) + 4 * n, .45]; }
-      case 11: return [23 + 7 * n, .55];
+      case 9: { const cx = ARCHES[px < 230 ? 0 : 1][0], a = Math.atan2(waterY(cx) - py, px - cx); return [22 + 9 * n - (hash(Math.floor(a * 30), 2, 27) > .8 ? 8 : 0), .6]; }   // voussoirs
+      case 10: { let d = 1; for (const [cx, hw] of ARCHES) d = Math.min(d, Math.abs(Math.abs(px - cx) - hw) / 50); return [11 + 15 * (1 - clamp(d)) + 4 * n, .45]; }
+      case 11: return [16 + 6 * n, .55];
       case 12: return [26, 1];
       case 13: return [30 + 6 * n, .85];
     }
@@ -173,14 +173,21 @@
       LAMPS.forEach((L, k) => {
         const [lx, , w, h, postX, foot] = L, [cx, cy] = lampC(L);
         let l = 0;
-        if (K === 12) l = lp === k ? 255 : 0;                                  // the glass itself glows
+        if (K === 12) l = lp === k ? (postX === lx ? 190 : 255) : 0;          // the glass itself glows (the near one is frosted, softer)
         else {
           const d = Math.hypot(px - cx, (py - cy) * 1.05), reach = 8 + h * 2.4;
-          l = a * 150 * Math.exp(-Math.pow(d / reach, 1.15));                  // light stays close to the lamp
+          l = a * 150 * clamp(h / 24, .45, 1.2) * Math.exp(-Math.pow(d / reach, 1.15));   // light stays close to the lamp; small far lamps are dimmer
           if (lp === k) l *= 1.5;
-          if (K === 6 && postX === lx) {                                        // the near lamp's pool of light on the snow
-            const gx = (px - lx + 30) / 320, gy = (py - foot - 90) / 220;
-            l += 62 * Math.exp(-(gx * gx + gy * gy));
+          const onBridge = K === 2 || K === 3 || K === 9 || K === 10 || K === 11;
+          if (onBridge && k >= 5 && postX !== lx) {                             // the nearer bridge lamps light the stone around their feet
+            const gx = (px - postX) / (h * 4.5), gy = (py - foot - h * .3) / (h * 1.4);
+            l += a * 70 * Math.exp(-(gx * gx + gy * gy));
+          }
+          if (postX === lx) {                                                   // the near lamp on the quay
+            if (K === 6) l += 22 * Math.exp(-(Math.pow(px - 560, 2) + Math.pow(py - 620, 2)) / 176400)
+                            + 26 * Math.exp(-(Math.pow((px - 590) / 150, 2) + Math.pow((py - 650) / 110, 2)))
+                            + 45 * Math.exp(-(Math.pow((px - 640) / 130, 2) + Math.pow((py - 590) / 90, 2)));    // broad glow + the pool at its foot
+            if (onBridge) l += a * 110 * Math.exp(-(Math.pow((px - 580) / 170, 2) + Math.pow((py - 490) / 90, 2)));   // and the end of the bridge
           }
           if (K === 4 && py > waterY(lx)) {                                     // a faint column under it in the river
             const depth = clamp((py - waterY(lx)) / 300);
@@ -200,11 +207,11 @@
   // ================= letters: measured ink, glyph atlas =================
   const FONT = '600 11px ui-monospace,Consolas,monospace';
   // ink of each candidate letter measured in this very font, so tones step evenly
-  const RAMP = (() => {
+  function inkRamp(chars) {
     const c = document.createElement('canvas'); c.width = 32; c.height = 40;
     const x = c.getContext('2d', { willReadFrequently: true });
     x.font = FONT.replace('11px', '22px'); x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillStyle = '#fff';
-    const ink = [...".`',-:;~=+^*/\\|<>!ilc%#"].map(ch => {
+    const ink = [...chars].map(ch => {
       x.clearRect(0, 0, 32, 40); x.fillText(ch, 16, 20);
       const d = x.getImageData(0, 0, 32, 40).data; let s = 0; for (let i = 3; i < d.length; i += 4) s += d[i];
       return [ch, s];
@@ -216,8 +223,10 @@
       lut.push(best[0]);
     }
     return lut;
-  })();
-  const GLYPHS = [...new Set([...RAMP, ...'.+*/#^=-'])];
+  }
+  const RAMP = inkRamp(".`',-:;~=+^*/\\|<>!ilc%#");
+  const RAMP_STONE = inkRamp(".`',-:;/\\|1!i");          // stone and houses: thin strokes only, as in the reference
+  const GLYPHS = [...new Set([...RAMP, ...RAMP_STONE, ...'.+*/#^=-'])];
   const gIndex = new Map(GLYPHS.map((g, i) => [g, i])), DOT = gIndex.get('.');
   const atlas = document.createElement('canvas');
   function buildAtlas(k) {                                          // every letter drawn once at the screen's scale
@@ -307,15 +316,15 @@
     ctx.fillStyle = '#e8eaee';
     const cols = LAMPS.map((L, k) => [L[0], 8 + L[2] * .35, lv[k], k]).concat(FAR_LIGHTS.map(([x, , f], j) => [x, 8, lv[f], 8 + j]));
     for (const [lx, half, l, k] of cols) {
-      if (l < .03) continue;
-      const top = waterY(lx) + 3, len = 230 + 70 * hash(k, 1, 34);
+      if (l < .03 || k === 6) continue;                          // the lamp at 447 stands behind the bridge: no reflection in view
+      const top = waterY(lx) + 3, len = 260 + 60 * hash(k, 1, 34);
       for (let py = top; py < top + len && py < VH; py += 3) {
         const row = Math.round(py / 3), depth = (py - top) / len;
         const off = Math.sin(t * 2.2 + row * .37 + k) * (1.5 + 5 * depth);
         const w = half * (.45 + .75 * hash(row, Math.floor(t * 6) + k * 13, 31)) * (1 - .3 * depth);
         for (let sx = lx + off - w; sx < lx + off + w; sx += 8) {                // broken into letter-sized dashes
           if (hash(Math.round(sx), row, Math.floor(t * 5) + k) < .08 + .25 * depth || !isWater(sx + 3, py)) continue;
-          ctx.globalAlpha = l * (.95 - .55 * depth) * (.6 + .4 * hash(row, k, 35));
+          ctx.globalAlpha = l * (.95 - .4 * depth) * (.6 + .4 * hash(row, k, 35));
           ctx.fillRect(sx, py, Math.min(7, lx + off + w - sx), 1.6);
         }
       }
@@ -384,8 +393,9 @@
       const ck = cellKind[r * COLS + c];
       if (ck === 4) continue;                                                         // black water keeps only its reflections
       if (ck === 6) { const h = hash(c, r, 46); if (h > .86) stamp(gIndex.get(h > .97 ? '*' : ':'), c, r, .14 + .2 * Math.min(1, b / 120)); continue; }   // snow: a sparse glitter
-      if (hash(c, r, 46) < .35) continue;
-      stamp(gIndex.get(RAMP[Math.min(31, Math.floor((b - 14) / 170 * 31))]), c, r, .06 + .2 * Math.min(1, b / 170));
+      const textured = ck === 1 || ck === 2 || ck === 3 || ck === 9 || ck === 10 || ck === 11;   // stone and houses carry stronger letters
+      if (!textured && hash(c, r, 46) < .35) continue;
+      stamp(gIndex.get((textured ? RAMP_STONE : RAMP)[Math.min(31, Math.floor((b - 14) / 170 * 31))]), c, r, textured ? .1 + .3 * Math.min(1, b / 120) : .06 + .2 * Math.min(1, b / 170));
     }
     for (let c = 0; c < 88; c++) { const r = Math.round((railY(c * CW) - 5) / CH); if (!cellBusy[r * COLS + c] && hash(c, 3, 47) > .2) stamp(gIndex.get('-'), c, r, .45); }
     for (let j = 0; j < WINDOWS.length; j += 3) if (!cellBusy[WINDOWS[j + 1] * COLS + WINDOWS[j]]) stamp(gIndex.get('#'), WINDOWS[j], WINDOWS[j + 1], WINDOWS[j + 2]);
@@ -402,11 +412,11 @@
     LAMPS.forEach((L, k) => {
       if (lv[k] < .03) return;
       const [cx, cy] = lampC(L), h = L[3];
-      glow(cx, cy, 6 + h * 1.1, .55 * lv[k]);                     // bloom around the glass
-      glow(cx, cy, 20 + h * 2.6, .1 * lv[k]);                     // faint haze in the falling snow
+      glow(cx, cy, 6 + h * 1.25, .55 * lv[k]);                      // bloom around the glass
+      glow(cx, cy, 30 + h * 3.4, .09 * clamp(h / 30, .3, 1) * lv[k]);   // haze in the falling snow, wider for the big lamps
     });
     for (const [x, y, f] of FAR_LIGHTS) if (lv[f] > .03) glow(x, y, 9, .8 * lv[f]);
-    if (cr) glow(cr.x, cr.y, cr.r * 3.2, cr.a);
+    if (cr) { glow(cr.x, cr.y, cr.r * 3.2, cr.a); glow(cr.x, cr.y, cr.r * 1.1, cr.a); }   // wide glare + a solid white core
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     // vignette
     const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * .4, VW / 2, VH / 2, VH * .78);
