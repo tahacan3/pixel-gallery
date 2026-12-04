@@ -104,7 +104,7 @@
   const LIP = 150;                                                              // top of the falls
   const LTOP = [[0, 86], [110, 96], [210, 114], [270, 134], [302, 150]];        // left cliff top: x → y
   const RTOP = [[476, 142], [530, 128], [600, 102], [660, 80], [720, 66]];      // right cliff top: x → y
-  const EDGE_L = [[150, 302], [215, 292], [262, 246], [330, 224], [520, 214], [760, 206]];   // left wall: sunlit face | shaded inner face (y → x)
+  const EDGE_L = [[150, 305], [200, 300], [262, 250], [320, 208], [450, 200], [760, 198]];   // left wall: sunlit face | shaded inner face (y → x)
   // the meadow slopes down from both sides to the stream (measured on the reference)
   const GROUND = [[0, 712], [85, 722], [150, 740], [210, 758], [280, 778], [350, 794], [430, 800], [510, 796], [600, 780], [680, 768], [720, 764]];
   const STREAM = [[440, 808], [452, 826], [490, 842], [560, 856], [640, 868]];  // stream centre line (for things afloat)
@@ -170,6 +170,8 @@
   const TWIGS = [[175, 505, 166, 478], [158, 532, 148, 505], [205, 515, 216, 490], [240, 538, 262, 548], [250, 508, 270, 498], [196, 566, 216, 560],
                  [236, 604, 264, 606], [140, 562, 118, 551], [100, 588, 84, 577], [178, 600, 172, 574], [300, 600, 318, 592], [182, 640, 178, 612]];
   const onTwig = (px, py) => { for (const [ax, ay, bx, by] of TWIGS) if (segDist(px, py, ax, ay, bx, by) < 2.2) return true; return false; };
+  const IVY = [[600, 150, 7], [632, 42, 5], [520, 44, 5], [556, 74, 6], [580, 30, 4]];   // hanging clumps: x, length, top half-width
+  const BOUGHS = [[158, 70], [266, 64], [214, 40]];                              // boughs from the right edge: y, reach
   const BUSHES = [[30, 690, 50, 42], [700, 700, 46, 52], [662, 738, 34, 22]];
   const MOON = [405, 70, 21];
 
@@ -216,7 +218,6 @@
     const k = Math.min(3, Math.floor(s)), f = s - k, a = P[k], b = P[k + 1];
     o[0] = mix(a[0], b[0], f); o[1] = mix(a[1], b[1], f); o[2] = mix(a[2], b[2], f);
   }
-  const PILLARS = [-40, 74, 178, 300, 380];                                 // left wall: edges of its pillars (x, px)
   // jittered cells (Voronoi): the rock is built from flat facets, each tilted its own way
   const VOR = { id: 0, d1: 0, d2: 0, dx: 0, dy: 0 };
   function vor(u, v, cw, ch, seed) {
@@ -246,20 +247,24 @@
       const lipOn = vn(px * .055, row * 3.1, 145) > .52;
       if (!inner) {
         P = ROCKP.L[sk];
-        // vertical pillars (rounded: lit on the left, shaded on the right), cut across by the strata
-        const wx = px + 24 * (vn(py * .012, 2, 142) - .5) + 8 * (vn(py * .05, 5, 142) - .5);
-        let k = 0; while (k < PILLARS.length - 2 && wx > PILLARS[k + 1]) k++;
-        const g = clamp((wx - PILLARS[k]) / (PILLARS[k + 1] - PILLARS[k]));
-        const c = vor(px, u, 70, 46, 143);                                          // gentle block-to-block variation only
-        s = .58 + .12 * sm(.35, 0, g) - .2 * sm(.6, 1, g) + facet(c, 144, -.62, -.55, .14) + .12 * (.5 - f);
-        ML = .55 + .4 * sm(.3, 1, g);                                                  // the moon (up and to the right) lights their right sides
-        s += (fbm(px * .05, py * .05, 146) - .5) * .16;
-        const cleft = (g < .035 || g > .975) && vn(py * .02, k * 3.3, 147) > .32;     // dark clefts between pillars, broken in places
+        // stacked sandstone slabs bulging outward (as on the reference): lit top, darker belly, a dark crevice under each;
+        // one deep vertical crevice, across which the slab lines do not line up
+        const crack1 = 66 + 8 * Math.sin(py * .021) + 6 * (vn(py * .03, 4, 142) - .5);
+        const side2 = px > crack1;
+        let v = py - .08 * px + (side2 ? 17 : 0) + 30 * (fbm(px * .007, py * .006, 140) - .5);   // wavy strata
+        v += 14 * (vn(px * .02, Math.floor(v / 50) * 1.7, 148) - .5);                // lumps shift up and down along a slab
+        const SH = 38 + 30 * hash(Math.floor(v / 64), 9, 141), rowS = Math.floor(v / SH), fS = (v - rowS * SH) / SH;   // uneven thickness
+        const lump = vn(px * .018, rowS * 3.7 + (side2 ? 9 : 0), 143);                    // each slab bulges in lumps along its length
+        s = .78 - .5 * Math.pow(fS, 1.6) + .12 * Math.exp(-(((fS - .22) / .14) ** 2)) + .3 * (lump - .5) + .1 * (hash(rowS, side2 ? 1 : 0, 149) - .5);
+        s += .26 * (fbm(px * .006, py * .006, 151) - .5);                           // big rounded masses across the face
+        if (!season) s -= .12;                                                        // the winter face is duller, as on the reference
+        s += .1 * (1 - px / 300) + (fbm(px * .05, py * .05, 146) - .5) * .12;
+        ML = .5 + .55 * (1 - fS);                                                      // slab tops catch the moon
         s -= .34 * sm(80, 0, edge - px) * sm(190, 300, py);                         // turning into the shaded corner
-        const lip = hash(row, k, 148) > .45 && vn(px * .03, row * 3.1, 145) > .3 && g > .06 && g < .94;   // a ledge runs most of a pillar's width
-        if (cleft) { s = .08; ML = .3; }
-        else if (f < .1 && lip) ledge = 1;                                          // a band's top: a thick ledge
-        else if (f < .2 && lip) s -= .24;                                          // shade under the ledge's lip
+        const lip = vn(px * .03, rowS * 3.1 + (side2 ? 5 : 0), 145) > (season ? .62 : .38);
+        if (Math.abs(px - crack1) < 3.2 && py > 120 && py < 420) { s = .06; ML = .3; }
+        else if (fS > .9 && vn(px * .04, rowS * 2.1, 147) > .25) { s = .12; ML = .3; }   // the crevice under a slab
+        else if (fS < .1 && lip) ledge = 1;                                         // snow (or moss) on a slab's top
       } else {
         P = ROCKP.I[sk];
         const c = vor(px, py * .5, 30, 40, 149);
@@ -366,17 +371,32 @@
         if (K === 3) { ML = 1.25; season ? ramp(GRASS, .4 + (fbm(px * .05, py * .1, 64) - .5) * .6, o) : ramp(SNOW, .7 + .3 * r1, o); }
         else rockColour(x, y, px, py, px - fr, 1, season, r1, o);
 
-        // ivy hanging from the rim in thick clumps (spring: leaves; winter: laden with snow)
-        for (let k = 0; k < 9; k++) {
-          const vx = 494 + k * 17 + 8 * (hash(k, 1, 65) - .5), top = curve(RTOP, vx) + 4, len = (season ? 70 : 46) + 120 * hash(k, 3, 65);
-          if (py < top || py > top + len) continue;
-          const q = (py - top) / len, cx = vx + 4 * Math.sin(py * .05 + k);
-          const w = (3 + 4 * vn(py * .07, k * 3, 66)) * (1 - .65 * q);             // clumps, thinning toward the tip
-          if (Math.abs(px - cx) < w) {
+        // ivy, as on the reference: a sagging garland under the rim, long hanging clumps, boughs drooping in from the right edge
+        // (spring: leaves; winter: snow on their tops, dark green beneath)
+        {
+          let hit = 0, q = 0, lx = 0;
+          if (px > 494 && px < 568) {                                                 // the garland
+            const t = (px - 494) / 74, gy = curve(RTOP, px) + 4 + 36 * Math.sin(Math.PI * t), d = py - gy, th = 5 + 2 * vn(px * .1, 1, 66);
+            if (Math.abs(d) < th) { hit = 1; q = .3; lx = d / th; }
+          }
+          for (const [vx, len, w0] of IVY) {                                          // hanging clumps: thick at the top, thinning to a tip
+            const top = curve(RTOP, vx) + 2;
+            if (py < top || py > top + len) continue;
+            const qq = (py - top) / len, cx = vx + 5 * Math.sin(py * .04 + vx), ww = w0 * (1 - .75 * qq) * (.75 + .5 * vn(py * .08, vx, 66));
+            if (Math.abs(px - cx) < ww) { hit = 1; q = qq; lx = (px - cx) / ww; }
+          }
+          for (const [by, blen] of BOUGHS) {                                          // boughs from the right edge
+            const t = (720 - px) / blen;
+            if (t < 0 || t > 1) continue;
+            const cy = by + 30 * t * t, th = (9 - 6 * t) * (.8 + .4 * vn(px * .12, by, 68)), d = py - cy;
+            if (d > -th * .6 && d < th) { hit = 1; q = t; lx = d / th; }
+          }
+          if (hit) {
             K = 11; ML = 1.15;
-            const sl = .55 - .35 * (px - cx) / w + .25 * (vn(px * .3, py * .3, 67) - .5) - .2 * q;   // lit on the left
-            if (season) ramp(GRASS, sl + .1, o);
-            else ramp(SNOWR, .35 + .65 * sl, o);
+            const sl = .6 - .35 * lx + .28 * (vn(px * .3, py * .3, 67) - .5) - .15 * q;   // lit from above and the left
+            if (season) ramp(GRASS, sl, o);
+            else if (lx < .1 || hash(x, y, 69) > .65) ramp(SNOWR, .55 + .45 * sl, o);
+            else ramp(PINE, .2 + .4 * sl, o);
           }
         }
       } else if (py >= LIP && px >= fl && px <= fr && py < POOL[1]) {
@@ -538,7 +558,7 @@
     const i = y * W + x, px = (x + .5) * PX, py = (y + .5) * PX;
     if (px > 10 && px < 390 && py > 392 && py < 705) { swayCls[i] = 1; swayAmp[i] = 2.2 * clamp((664 - py) / 240); }
     else if (py < 150 && (px < 330 || px > 470)) { swayCls[i] = 2; swayAmp[i] = 1.5 * clamp((145 - py) / 95); }
-    else if (px > 486 && px < 642 && py < 330) { const top = curve(RTOP, px); swayCls[i] = 3; swayAmp[i] = 2.8 * clamp((py - top) / 150); }
+    else if (px > 486 && py < 330) { const top = curve(RTOP, px); swayCls[i] = 3; swayAmp[i] = 2.8 * clamp((py - top) / 150); }
   }
 
   // ---- sunlight: beams fan out from a sun beyond the upper left ----
@@ -994,7 +1014,7 @@
   const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
 
   // ================= loop =================
-  if (!NOPAL) {                                                                    // sample every phase once, then fit 80 colours
+  if (!NOPAL) {                                                                    // sample every phase once, then fit 128 colours (80 merged the winter reds into the spring oranges)
     const pts = [];
     for (const T of [1.5, 4, 7.5, 9.5, 12, 14.5, 17.5, 20, 21.7]) {
       render(T, phase(T));
@@ -1004,7 +1024,7 @@
         for (let r = 0; r < reps; r++) pts.push(c);
       }
     }
-    PAL = fitPalette(pts, 80);
+    PAL = fitPalette(pts, 128);
   }
   let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
   let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
