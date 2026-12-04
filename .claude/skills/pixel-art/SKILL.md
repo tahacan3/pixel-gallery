@@ -137,6 +137,16 @@ These came from studying how a reference renders a waterfall scene (an array-per
 - 1500–2000 `fillText` calls per frame with changing `fillStyle` cost only ~2 ms; ~30 fps is easy.
 - Gallery preview of a letter scene: the canvas has a fixed 720×860 design size scaled with CSS, so the preview iframe is simply 720×860.
 
+## 4d. Glyph, palette and halftone techniques (studied 2026-12-04, written in our own code)
+Ideas learned from an MIT-licensed ASCII art library; only the techniques are used here, no code or data is copied (copying would require carrying its licence notice).
+- **Pick letters by measured ink, not by hand:** at start-up draw each candidate glyph once into a small offscreen canvas in the scene's own font and size, count the lit pixels → coverage 0–100. Sort a character set by coverage (keep a leading space); for a cell of brightness `v` pick the glyph whose coverage is nearest. The order a person would guess is often wrong (e.g. `:` vs `-`, `+` vs `=`); measuring fixes uneven tone steps. Shade blocks `░▒▓█` are best taken at their nominal 25/50/75/100.
+- **Character sets ("looks") to try:** dots ` ·•●`, classic ASCII ` .,-~:;=!*#$@`, dense 70-glyph ramp, numbers, binary ` 01`, blocks ` ░▒▓█`, squares ` ·▪■`, lines ` ╌─━═`. Redraw only the shading cells with a look; keep outline/line-work glyphs as they are.
+- **Brightness × colour:** a cell's perceived darkness is glyph ink × colour luminance. When the glyph carries the shading, lift the colours (raise lightness toward `max(l, .2 + .5·√l)`, keep hue and saturation) so dark cells stay visible.
+- **Palette fitted to the painting (median cut):** sample every other pixel each way; repeatedly split the box with the largest `channel range × √count` at its median on that channel until there are ~32–52 boxes; each box's mean is a palette colour; add the colours of moving things if nothing within distance² 140 exists; sort dark → light. Map each pixel to the nearest colour with weights `.3 / .59 / .11` and cache by 15-bit RGB key. Gives a true limited-palette pixel-art look that still matches the painting.
+- **Halftone dots sized by brightness:** dot radius from the cell's brightness relative to the frame's own range (stretch between the 4th and 98.5th percentile), gamma ~.62, a small floor (.03) so dark cells keep a speck. If a scene looks dark and empty in dots, spread its luminance first: partial histogram equalisation `want = mix(Y, .05 + .9·rank(Y), k≈.6)`, applied as one gain per pixel so hue is kept.
+- **Glyph level against the palette colour:** with a fitted palette, choose the nearest palette colour, then a level glyph (8 steps `▁…█`) whose ink × that colour's luminance is closest to the painted brightness: smooth tone with no visible steps.
+- **Motion rule worth keeping:** things move because something real moves (birds, cloud, smoke, falling water); avoid twinkle, sweeping glints and breathing brightness as filler.
+
 ## 5. ASCII and retro variants
 - ASCII look: map cell brightness to a character ramp (` .:-=+*#%@`); `fillText` with a monospace font or a pre-drawn glyph atlas (faster). Coloured ASCII: glyph colour = cell colour.
 - CRT: darken every other row by 15–25% (scanlines), slight chromatic shift (R channel 1 px right), vignette for the curved edge. Don't overdo it; readability first.
