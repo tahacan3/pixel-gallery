@@ -132,79 +132,94 @@
       SMALL.forEach((line, r) => { for (let k = 0; k < line.length; k++) if (line[k] !== ' ') glyph(x0 + k * CW, y + r * CH, line[k], c, .32 * fadeLoop); });
     });
 
-    // ---- bell ----
-    const form = sm(0, 2.2, t);                                             // particles gather into the bell
-    const cx = 350 + 6 * Math.sin(T * .5), top = 150 - 10 * pulse + 4 * Math.sin(T * .9);
-    const hw = 175 * (1 - .09 * pulse) * mix(.55, 1, sm(0, 3, t)), h = 200 * (1 + .07 * pulse) * mix(.6, 1, sm(0, 3, t));
+    // ---- pose: mid-loop the jelly swims up and to the right, so it leans and its arms trail behind ----
+    const swim = sm(6, 9, t) * (1 - sm(12.5, 14.5, t)) - .9 * sm(14.5, 15.6, t) * (1 - sm(17, 18.6, t));
+    const lean = .1 * swim + .025 * Math.sin(T * .7), cs = Math.cos(lean), sn = Math.sin(lean);
+    const form = sm(0, 1.4, t), grow = mix(.55, 1, sm(0, 3, t));            // particles gather into the bell
+    const HW = 188 * (1 - .08 * pulse) * grow, HD = 165 * (1 + .06 * pulse) * grow, RIM = 24 * grow;
+    const ox = 368 + 12 * Math.sin(T * .5) - 25 * swim, oy = 138 - 8 * pulse + 4 * Math.sin(T * .9);   // top centre of the bell
+    const cx = ox, top = oy;
+    const toW = (lx, ly) => [ox + lx * cs - ly * sn, oy + lx * sn + ly * cs];  // jelly frame → screen
+    const drag = s => (lean / .1) * 70 * s * s;                                 // lower parts trail behind the swim
+
+    // ---- bell: a dome with a wavy elliptic rim seen slightly from below ----
     const colourOn = sm(5.6, 6.4, t), pIdx = Math.max(0, beat - 3) % PALETTES.length, pPrev = (pIdx + PALETTES.length - 1) % PALETTES.length;
     const wave = clamp(since / 1.2);                                         // the new palette washes down from the top
     counts.colours = t >= 6 ? beat - 2 : 0;
-    const bellCol = (v, u, c, r) => {
-      if (colourOn <= 0) return ((Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0]);
+    const bellCol = (v, u) => {
+      const ang = Math.atan2(u * HW, v * HD + HD * .35);                     // stripes fan out from above the crown
+      const striped = ((ang + 2) * 2.1) % 1 < .32 ? BLUE[1] : BLUE[0];          // narrow white wedges on deep blue
+      if (colourOn <= 0) return striped;
       // patches of a lighter colour drift over the dome, so it reads as a living, spotted bell
       const spot = sm(.5, .62, vn((u + 1) * 2.3 + T * .15, v * 2.4, 43)) * (v < .85 ? 1 : 0);
-      const alt = k => grad(PALETTES[(k + 3) % PALETTES.length], .15);   // a contrasting colour for the patches
+      const alt = k => grad(PALETTES[(k + 3) % PALETTES.length], .15);
       const now = mixC(grad(PALETTES[pIdx], v), alt(pIdx), spot * .8), before = mixC(grad(PALETTES[pPrev], v), alt(pPrev), spot * .8);
       const fresh = beat >= 4 ? (v < wave ? now : before) : now;
-      const striped = (Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0];
       return mixC(striped, fresh, colourOn);
     };
-    for (let py = top - CH; py < top + h + 70; py += CH) for (let px = cx - hw - CW; px <= cx + hw + CW; px += CW) {
-      const u = (px - cx) / hw, v = (py - top) / h;
-      const rim = 1 + .16 * Math.cos(u * Math.PI / 2) + .05 * Math.sin(u * 9 + T * 2);   // wavy skirt, lower in the middle
-      if (v < 0 || v > rim) continue;
-      const dome = Math.pow(Math.abs(u), 2.4) + (v < 1 ? Math.pow(1 - v, 2.4) : 0);   // round crown, nearly straight sides
-      if (dome > 1) continue;
-      const c = Math.round(px / CW), r = Math.round(py / CH);
-      if (hash(c, r, 40) > form) {                                          // not gathered yet: a stray particle on its way
-        const a = hash(c, r, 41) * 6.28, d = (1 - form) * 260;
-        glyph(px + Math.cos(a) * d, py + Math.sin(a) * d * .8, '.', bellCol(v, u), .5 * form + .2);
-        continue;
-      }
-      let ch, a = .95;
-      const edge = 1 - dome;
-      if (v < .07) ch = '-';
-      else if (edge < .14) ch = u < 0 ? (v < .7 ? '/' : '|') : (v < .7 ? '\\' : '|');
-      else if (v > rim - .08) ch = '_';
-      else if (Math.abs(((u + 1) * 6) % 1 - .5) < .07 && v > .45) ch = '|';     // radial canals near the rim
-      else { ch = FILL[Math.floor(hash(c, r, Math.floor(T * 2 + hash(c, r, 42) * 4)) * FILL.length)]; a = .72 + .25 * (1 - v); }
-      glyph(px, py, ch, bellCol(v, u), a * fadeLoop);
-    }
-
-    // ---- oral arms: two thick twisting ribbons under the bell ----
-    const armGrow = sm(3, 5, t), armC = colourOn > .5 ? ARM_COL[pIdx] : [90, 200, 255];
-    for (let s = 0; s < 1; s += CH / 300) {
-      const py = top + h * .72 + s * 300 * armGrow;
-      if (s > armGrow) break;
-      for (const side of [-1, 1]) {
-        const x0 = cx + side * 30 + 22 * Math.sin(s * 5 + T * .8 + side) - 40 * s * s, w = (48 - 20 * s) * (1 + .3 * Math.sin(s * 12 + T * 2 + side));
-        for (let dx = -w; dx <= w; dx += CW) {
-          const c = Math.round((x0 + dx) / CW), r = Math.round(py / CH);
-          const fold = Math.abs(Math.sin(dx * .13 + s * 9 + T * 1.6 + side));        // curtain folds: bright ridges, dim troughs
-          const ch = Math.abs(dx) > w - CW ? (side < 0 ? '|' : '/') : fold < .25 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
-          const col = mixC(side < 0 ? armC : mixC(armC, bellCol(.95, 0), .4), [255, 255, 255], fold > .85 ? .35 : 0);
-          glyph(x0 + dx, py, ch, col, (.98 - .4 * s) * (.6 + .4 * fold) * fadeLoop);
+    const SUB = '1;:il|!';                                                    // the paler underside inside the rim
+    for (let r = Math.floor((oy - 60) / CH); r <= Math.ceil((oy + HD + RIM + 90) / CH); r++)
+      for (let c = Math.floor((ox - HW - 80) / CW); c <= Math.ceil((ox + HW + 80) / CW); c++) {
+        const px = c * CW, py = r * CH, dx = px - ox, dy = py - oy;
+        const lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs, u = lx / HW;
+        if (Math.abs(u) > 1) continue;
+        const q = Math.sqrt(1 - u * u), wob = 3 * Math.sin(u * 9 + T * 2);
+        const domeY = HD * (1 - Math.pow(1 - Math.pow(Math.abs(u), 2.05), 1 / 2.05)), frontY = HD + RIM * q + wob, backY = HD - RIM * .55 * q + wob;
+        if (ly < domeY - 4 || ly > frontY) continue;
+        const v = clamp(ly / HD);
+        if (hash(c, r, 40) > form) {                                          // not gathered yet: a stray particle on its way
+          const a = hash(c, r, 41) * 6.28, d = (1 - form) * 260;
+          glyph(px + Math.cos(a) * d, py + Math.sin(a) * d * .8, '.', bellCol(v, u), .5 * form + .2);
+          continue;
         }
+        let ch, a = .95, col = bellCol(v, u);
+        if (ly - domeY < 9 && Math.abs(u) < .35) ch = '-';                     // the flat crown
+        else if (1 - Math.abs(u) < .05 || ly - domeY < 9) ch = u < 0 ? (ly < HD * .6 ? '/' : '|') : (ly < HD * .6 ? '\\' : '|');
+        else if (frontY - ly < 9) ch = Math.abs(u) > .86 ? (u < 0 ? '\\' : '/') : '_';      // front of the rim: \___/
+        else if (Math.abs(ly - backY) < 5 && Math.abs(u) < .9) { ch = '_'; a = .7; }       // back of the rim, seen through
+        else if (ly > backY) { ch = SUB[Math.floor(hash(c, r, 44) * SUB.length)]; a = .5; col = mixC(col, [150, 120, 230], .35); }
+        else if (Math.abs(((u + 1) * 6) % 1 - .5) < .06 && v > .55) ch = '|';  // radial canals near the rim
+        else { ch = FILL[Math.floor(hash(c, r, Math.floor(T * 2 + hash(c, r, 42) * 4)) * FILL.length)]; a = .74 + .22 * (1 - v); }
+        glyph(px, py, ch, col, a * fadeLoop);
+      }
+
+    // ---- frills: two sheets of diagonal strokes hanging under the bell, behind the arms ----
+    const armGrow = sm(3, 5, t), armC = colourOn > .5 ? ARM_COL[pIdx] : [90, 200, 255];
+    for (let d = 0; d < 270 * armGrow; d += CH * .5) {
+      const s = d / 270, ly = HD * .92 + d, half = HW * .46 * (1 - .5 * s), mid = 10 * Math.sin(s * 4 + T * .8) - drag(s);
+      for (let lx = -half; lx <= half; lx += CW * .5) {
+        const [px, py] = toW(mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
+        if (hash(c, r, 45) < .35) continue;
+        const col = mixC(bellCol(.95, lx / HW), [140, 100, 210], .45);
+        glyph(px, py, lx < 0 ? '\\' : '/', col, (.5 - .28 * s) * (.7 + .3 * Math.sin(lx * .2 + T * 2)) * fadeLoop);
+      }
+    }
+    // ---- oral arms: one twisting ribbon down the middle ----
+    for (let d = 0; d < 330 * armGrow; d += CH * .5) {
+      const s = d / 330, ly = HD * .85 + d;
+      const mid = 14 * Math.sin(s * 5 + T * .8) - drag(s) * 1.1, w = (56 - 26 * s) * (1 + .25 * Math.sin(s * 10 + T * 2));
+      for (let lx = -w; lx <= w; lx += CW * .5) {
+        const [px, py] = toW(mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
+        const fold = Math.abs(Math.sin(lx * .13 + s * 9 + T * 1.6));            // folds: bright ridges, dim troughs
+        const ch = Math.abs(lx) > w - CW ? '|' : fold < .22 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
+        const col = mixC(armC, [255, 255, 255], fold > .85 ? .35 : 0);
+        glyph(px, py, ch, col, (.98 - .4 * s) * (.65 + .35 * fold) * fadeLoop);
       }
     }
 
-    // ---- tentacles: 14 thin lines from the rim, drifting left as they hang ----
+    // ---- tentacles: 14 thin lines from the rim; they flare out, hang, ripple and trail ----
     const tentGrow = sm(3.4, 5, t);
     counts.tentacles = Math.round(14 * clamp(tentGrow * 1.05));
-    for (let k = 0; k < 14; k++) {
-      if (k >= counts.tentacles) break;
-      const u0 = -.92 + 1.84 * k / 13, x0 = cx + u0 * hw * .95, y0 = top + h * (1 + .12 * Math.cos(u0 * Math.PI / 2)) - 4;
-      const len = (340 + 200 * R(k, 6)) * tentGrow;
-      let px = x0, prev = x0;
-      const tc = mixC(bellCol(.98, u0), [255, 210, 230], .25);
-      for (let d = 0; d < len; d += CH) {
-        const s = d / 440;
-        px = x0 + 22 * Math.sin(s * 6 + T * (.8 + .3 * R(k, 7)) + k) * s - 90 * s * s * (.6 + .6 * R(k, 8)) + u0 * 25 * s;
-        const dx = px - prev; prev = px;
-        const ch = Math.abs(dx) < 2.5 ? '|' : dx < 0 ? '/' : '\\';
-        const a = (.85 - .5 * s) * fadeLoop;
-        glyph(px, y0 + d, ch, tc, a);
-        if (s < .6) glyph(px + CW, y0 + d, ch, tc, a * .55);                    // a second strand: thicker near the bell
+    for (let k = 0; k < counts.tentacles; k++) {
+      const u0 = -.93 + 1.86 * k / 13, lx0 = u0 * HW * .97, ly0 = HD + RIM * Math.sqrt(1 - u0 * u0) * .85;
+      const len = (260 + 150 * R(k, 6)) * tentGrow, tc = mixC(bellCol(.98, u0), [255, 210, 230], .25);
+      let prev = toW(lx0, ly0);
+      for (let d = 4; d < len; d += 5) {
+        const s = d / 420;
+        const lx = lx0 + u0 * 30 * Math.sin(Math.min(s * 3, 1.57)) + 20 * s * Math.sin(s * 7 - T * (1.6 + .3 * R(k, 7)) + k) - drag(s);
+        const p = toW(lx, ly0 + d), ddx = p[0] - prev[0], ddy = p[1] - prev[1]; prev = p;
+        const ch = Math.abs(ddx) < .4 * ddy ? '|' : ddx < 0 ? '/' : '\\';
+        glyph(p[0], p[1], ch, tc, (.85 - .55 * s) * fadeLoop);
       }
     }
 
@@ -213,14 +228,25 @@
     const BURSTS = [[8.5, 6, 0], [10.5, 5, 1], [12.5, 7, 2], [14.5, 6, 3], [16.4, 90, 4], [18.9, 90, 5]];
     for (const [t0, n, id] of BURSTS) {
       const age = t - t0; if (age < 0 || age > 1.8) continue;
-      const bx = cx + (R(id, 20) - .5) * 360, by = top + (R(id, 21) - .2) * 320;
+      const big = n > 20, bx = big ? ox : cx + (R(id, 20) - .5) * 360, by = big ? oy + HD * .55 : top + (R(id, 21) - .2) * 320;
+      if (big) {                                                              // fireworks: a halo of short rays all around the bell
+        const f = 1 - age / 1.8;
+        for (let i = 0; i < n; i++) {
+          const a = R(i, 22 + id) * 6.28, ca = Math.cos(a), sa = Math.sin(a);
+          const dist = 130 + (60 + 90 * R(i, 23 + id)) * (1 - Math.exp(-age * 2.4));
+          const ray = Math.abs(ca) > .92 ? '-' : Math.abs(sa) > .92 ? '|' : ca * sa > 0 ? '\\' : '/';
+          const c = grad(PALETTES[(pIdx + i) % PALETTES.length], R(i, 24));
+          for (let j = 0; j < 3; j++) glyph(bx + ca * (dist - j * 9), by + sa * (dist - j * 9) * .9, ray, c, f * (1 - j * .28));
+          sp++;
+        }
+        continue;
+      }
       for (let i = 0; i < n; i++) {
-        const a = R(i, 22 + id) * 6.28, v = (n > 20 ? 220 : 90) * (.4 + .6 * R(i, 23 + id));
+        const a = R(i, 22 + id) * 6.28, v = 90 * (.4 + .6 * R(i, 23 + id));
         const dist = v * (1 - Math.exp(-age * 2.2)) / 2.2, fall = 30 * age * age;
         const x = bx + Math.cos(a) * dist, y = by + Math.sin(a) * dist + fall, f = 1 - age / 1.8;
         const c = grad(PALETTES[(pIdx + i) % PALETTES.length], R(i, 24));
         glyph(x, y, f > .6 ? '*' : f > .3 ? '+' : '.', c, f); sp++;
-        if (n > 20) glyph(x - Math.cos(a) * 10, y - Math.sin(a) * 10, '.', c, f * .5);   // a short trail
       }
     }
     counts.sparks = sp;
