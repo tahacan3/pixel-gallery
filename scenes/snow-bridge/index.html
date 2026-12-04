@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snow Bridge</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  .wrap{position:relative;line-height:0}
+  canvas{display:block}
+  .mono{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;color:#e8e8e8;
+        text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.5}
+  .hud{position:absolute;left:2.2%;bottom:1.6%}
+  .clock{position:absolute;right:2.2%;top:1.4%}
+  .corner{position:absolute;right:2.2%;bottom:1.6%;text-align:right}
+  .topl{position:absolute;left:2.2%;top:1.4%;display:flex;align-items:center;gap:1.4em;line-height:1}
+  .vol{display:flex;align-items:center;gap:.5em;line-height:1;pointer-events:auto;opacity:.75}
+  .vol:hover{opacity:1}
+  .vol input{width:7em;margin:0;accent-color:#ddd;cursor:pointer}
+  .back{line-height:1;text-decoration:none;pointer-events:auto;opacity:.75}
+  .back:hover{opacity:1}
+  .thumb .mono{display:none}   /* gallery preview: the scene only */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div class="mono clock" id="clock"></div>
+  <div class="mono hud" id="hud"></div>
+  <div class="mono corner" id="corner"></div>
+  <div class="topl">
+    <a class="mono back" id="back" href="../../">← gallery</a>
+    <label class="mono vol" id="vol" title="Volume (music starts on the first click)">♪ <input type="range" id="volR" min="0" max="100"><span id="hint">click for sound</span></label>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ?thumb = live preview inside the gallery: no HUD, no music
+  const THUMB = new URLSearchParams(location.search).has('thumb');
+  if (THUMB) document.body.classList.add('thumb');
+
+  // ================= frame, grids and time =================
+  // a soft grey picture (180×215, 4 px per pixel) under a grid of letters (90×72, 8×12 px per cell), all on 720×860
+  const VW = 720, VH = 860;
+  const BW = 180, BH = 215, BP = 4;
+  const CW = 8, CH = 12, COLS = VW / CW, ROWS = Math.ceil(VH / CH);
+  const LOOP = 20;
+
+  // ================= helpers =================
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function vn(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+  }
+  const fbm = (x, y, s) => vn(x, y, s) * .55 + vn(x * 2.03, y * 2.03, s + 7) * .3 + vn(x * 4.1, y * 4.1, s + 13) * .15;
+  const lineY = (ax, ay, bx, by, x) => ay + (by - ay) * (x - ax) / (bx - ax);
+  const R = (i, s) => hash(i, s, 90);
+
+  // ================= geometry (px on 720×860) =================
+  const deckY = x => mix(380, 430, x / 720);                   // top of the bridge parapet
+  const BRIDGE_BOT = 560;                                       // waterline under the bridge
+  const ARCHES = [[130, 98, 92], [356, 124, 104], [575, 82, 78]];   // centre x, half-width, height (springing at the waterline)
+  const railY = x => lineY(0, 655, 700, 455, x);               // the quay railing, foreground
+  const quayX = y => lineY(860, 190, 520, 720, y);              // the snowy quay starts right of this line
+  // lamps: x, head y, post foot y, head size (px); the last ones are the nearest
+  const LAMPS = [[12, 348, 420, 5], [70, 315, 402, 6], [150, 362, 404, 4], [207, 268, 392, 9],
+                 [322, 320, 398, 7], [510, 300, 410, 8], [447, 225, 412, 14], [662, 110, 552, 24]];
+  const OFF_AT = [17.6, 17.85, 18.1, 18.35, 18.6, 18.85, 19.1, 19.35];   // the lamps go out, far to near
+
+  function surface(px, py) {          // 0 sky, 1 trees, 2 bridge, 3 snow on bridge, 4 water, 5 railing, 6 quay, 7 post
+    if (px > quayX(py)) return 6;
+    const ry = railY(px);
+    if (Math.abs(py - ry - 4) < 7) return 5;
+    const dy = deckY(px);
+    if (py >= dy && py < BRIDGE_BOT) {
+      for (const [cx, hw, h] of ARCHES) { const u = (px - cx) / hw, v = (BRIDGE_BOT - py) / h; if (u * u + v * v < 1) return py > BRIDGE_BOT - 8 ? 4 : 1; }
+      return py < dy + 4 ? 3 : 2;
+    }
+    if (py >= BRIDGE_BOT || (py > dy && px > 690)) return 4;
+    const treeTop = 250 + 70 * fbm(px * .008, 1.3, 20);
+    return py > treeTop ? 1 : 0;
+  }
+
+  // ================= static picture + one light map per lamp =================
+  const NB = BW * BH;
+  const unlit = new Float32Array(NB), albedo = new Float32Array(NB), lights = LAMPS.map(() => new Float32Array(NB));
+  const kind = new Uint8Array(NB);
+  for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) {
+    const i = y * BW + x, px = (x + .5) * BP, py = (y + .5) * BP, K = surface(px, py), n = fbm(px * .02, py * .02, 21);
+    let v = 0, a = .3;
+    if (K === 0) { v = 4 + 9 * sm(120, 400, py) + 5 * fbm(px * .01, py * .01, 22); a = .12; }
+    else if (K === 1) { v = 9 + 10 * n; a = .2; }
+    else if (K === 2) { const stone = vn(px * .08, py * .12, 23); v = 46 + 22 * n + 10 * stone - 18 * sm(450, 560, py); a = .7; }
+    else if (K === 3) { v = 150 + 30 * n; a = 1.2; }
+    else if (K === 4) { v = 9 + 8 * sm(560, 860, py) + 5 * vn(px * .05, py * .2, 24); a = .3; }
+    else if (K === 5) { const top = py < railY(px) + 1; v = top ? 150 : 74 + 20 * n; a = top ? 1.2 : .8; }
+    else if (K === 6) { const near = clamp((py - 520) / 340); v = 62 + 80 * near + 26 * n + 10 * vn(px * .2, py * .05, 25); a = 1.1; }
+    // lamp posts and railing posts
+    for (const [lx, hy, fy, s] of LAMPS) if (py > hy && py < fy && Math.abs(px - lx) < Math.max(1.2, s * .16)) { v = 64 + 40 * (px < lx ? 1 : .4); a = .9; }
+    for (let k = 0; k < 6; k++) { const qx = 60 + k * 128, top = railY(qx) + 10; if (Math.abs(px - qx) < 2.2 && py > top && py < top + 100) { v = 58; a = .7; } }
+    unlit[i] = v; albedo[i] = a; kind[i] = K;
+    LAMPS.forEach(([lx, hy, , s], k) => {
+      const d = Math.hypot(px - lx, (py - hy) * 1.1), reach = 14 + s * 4;
+      lights[k][i] = a * 130 * Math.exp(-Math.pow(d / reach, 1.1));   // light stays close to the lamp
+    });
+  }
+  // water cells of the letter grid (for reflections and rings)
+  const waterCell = new Uint8Array(COLS * ROWS);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) waterCell[r * COLS + c] = surface(c * CW + 4, r * CH + 6) === 4 ? 1 : 0;
+
+  // ================= timeline =================
+  function lampLevel(k, t) {
+    let on = 1 - sm(OFF_AT[k], OFF_AT[k] + .12, t);
+    if (k === 4 && t > 7.2 && t < 7.9) on *= hash(Math.floor(t * 14), k, 30) > .45 ? 1 : .1;   // a lamp that stutters
+    return on * (.92 + .08 * Math.sin(t * 9 + k * 2));
+  }
+
+  // ================= canvas =================
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const base = document.createElement('canvas'); base.width = BW; base.height = BH;
+  const bctx = base.getContext('2d'), bimg = bctx.createImageData(BW, BH), bpix = bimg.data;
+  const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock'), cornerEl = document.getElementById('corner');
+  const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
+  let K = 1;
+  function build() {
+    const dpr = window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);
+    K = s * dpr;
+    cv.width = Math.round(VW * K); cv.height = Math.round(VH * K);
+    cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
+    for (const e of topEls) e.style.fontSize = Math.max(9, VW * s * .0185) + 'px';
+  }
+  addEventListener('resize', build); build();
+
+  // ================= one frame =================
+  let counts = { lamps: 8, flakes: 0, drops: 0, rings: 0, letters: 0 };
+  const glyphs = [];                                   // [col, row, char, alpha] for this frame
+  const cellBusy = new Float32Array(COLS * ROWS);
+  function glyph(px, py, ch, a) {
+    const c = Math.round(px / CW), r = Math.round(py / CH);
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS || a < .05) return;
+    const k = r * COLS + c;
+    if (cellBusy[k] >= a) return;                      // one letter per cell, the brightest wins
+    cellBusy[k] = a; glyphs.push(c, r, ch, a);
+  }
+
+  function render(T) {
+    const t = ((T % LOOP) + LOOP) % LOOP;
+    const lv = LAMPS.map((_, k) => lampLevel(k, t));
+    counts.lamps = lv.filter(v => v > .5).length;
+    // car headlights coming over the bridge
+    const cs = (t - 3.6) / 1.6, carOn = cs > 0 && cs < 1;
+    const carA = carOn ? sm(0, .15, cs) * (1 - sm(.85, 1, cs)) : 0, cx = mix(330, 600, Math.pow(clamp(cs), 1.3)), cy = mix(392, 428, clamp(cs)), cr = mix(4, 26, clamp(cs) ** 2);
+
+    // ---- the grey picture ----
+    for (let i = 0; i < NB; i++) {
+      let v = unlit[i];
+      for (let k = 0; k < 8; k++) v += lv[k] * lights[k][i];
+      if (carA > 0) { const x = i % BW, y = (i - x) / BW, d = Math.hypot((x + .5) * BP - cx, ((y + .5) * BP - cy) * 1.3); v += carA * albedo[i] * 220 * Math.exp(-d / (cr * 3)); }
+      const o = i * 4, g = v > 255 ? 255 : v;
+      bpix[o] = bpix[o + 1] = bpix[o + 2] = g; bpix[o + 3] = 255;
+    }
+    bctx.putImageData(bimg, 0, 0);
+    ctx.setTransform(K, 0, 0, K, 0, 0);
+    ctx.imageSmoothingEnabled = true; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(base, 0, 0, VW, VH);
+
+    // ---- letters ----
+    glyphs.length = 0; cellBusy.fill(0);
+    // halos of '#' around the lamps, a little different every frame
+    LAMPS.forEach(([lx, hy, , s], k) => {
+      if (lv[k] < .05) return;
+      const rr = 18 + s * 3.2;
+      for (let dy = -rr; dy <= rr; dy += CH) for (let dx = -rr; dx <= rr; dx += CW) {
+        const d = Math.hypot(dx, dy * 1.2) / rr; if (d > 1) continue;
+        if (hash(Math.round((lx + dx) / CW), Math.round((hy + dy) / CH), Math.floor(t * 6) + k) > .65 - .4 * (1 - d)) continue;
+        glyph(lx + dx, hy + dy, d < .35 ? '#' : d < .7 ? '+' : '.', lv[k] * (1 - d) * .9);
+      }
+      // reflection on the water: a wobbling stack of dashes under the lamp
+      for (let py = BRIDGE_BOT + 6; py < VH; py += CH) {
+        const r = Math.round(py / CH), depth = (py - BRIDGE_BOT) / (VH - BRIDGE_BOT);
+        const w = (4 + s * .9) * (1 - .3 * depth) * (.6 + .6 * hash(r, Math.floor(t * 4) + k, 31));
+        const off = Math.sin(t * 2.2 + r * .7 + k) * (2 + 4 * depth);
+        for (let dx = -w; dx <= w; dx += CW) {
+          const c = Math.round((lx + off + dx) / CW);
+          if (c < 0 || c >= COLS || !waterCell[r * COLS + c]) continue;
+          if (hash(c, r, Math.floor(t * 5) + k * 7) < .1 + .35 * depth) continue;
+          glyph(lx + off + dx, py, Math.abs(dx) < w * .5 ? '=' : '-', lv[k] * (.85 - .6 * depth));
+        }
+      }
+    });
+    // the car's headlights
+    if (carA > 0) for (let dy = -cr; dy <= cr; dy += CH) for (let dx = -cr * 1.6; dx <= cr * 1.6; dx += CW) {
+      const d = Math.hypot(dx / 1.6, dy) / cr; if (d < 1) glyph(cx + dx, cy + dy, '#', carA * (1 - d * .6));
+    }
+    // snow: far '.', middle '+', near '*'; all computed from time
+    let fl = 0;
+    for (let i = 0; i < 950; i++) {
+      const z = R(i, 1), sp = (22 + 40 * z), x = ((R(i, 2) * (VW + 40) + 18 * Math.sin(T * (.4 + .5 * R(i, 3)) + R(i, 4) * 6) - T * (6 + 10 * z)) % (VW + 40) + VW + 40) % (VW + 40) - 20;
+      const y = (R(i, 5) * (VH + 24) + T * sp) % (VH + 24) - 12;
+      glyph(x, y, z < .6 ? '.' : z < .88 ? '+' : '*', .3 + .6 * z); fl++;
+    }
+    // sleet: fast slanted strokes; some land on the water and leave a ring
+    let dr = 0, rg = 0;
+    const sleet = 1 - sm(17.3, 18.2, t);
+    for (let i = 0; i < 280 * sleet; i++) {
+      const life = .9 + .5 * R(i, 11), age = ((T + R(i, 12) * life) % life), q = age / life;
+      const x0 = R(i, 13) * (VW + 200), y1 = 300 + R(i, 14) * 560, cyc = Math.floor((T + R(i, 12) * life) / life);
+      const x = x0 - q * (y1 + 20) * .35, y = -20 + q * (y1 + 20);
+      glyph(x, y, '/', .55); glyph(x + 4, y - 14, '/', .3); dr++;
+      // ring where the previous drop of this stream hit the water
+      const ra = (q * life) / 1.1;
+      if (ra < 1) {
+        const hx = x0 - (y1 + 20) * .35, hy = y1, c = Math.round(hx / CW), r = Math.round(hy / CH);
+        if (c >= 0 && c < COLS && r < ROWS && waterCell[r * COLS + c] && hash(i, cyc, 32) < .07) {
+          rg++; const rx = 6 + 38 * ra, ry = rx * .3;
+          for (let a = 0; a < 6.28; a += 6.28 / 10) glyph(hx + rx * Math.cos(a), hy + ry * Math.sin(a), '.', .7 * (1 - ra));
+        }
+      }
+    }
+    counts.flakes = fl; counts.drops = dr; counts.rings = rg;
+
+    // ---- draw the letters ----
+    ctx.font = '600 11px ui-monospace,Consolas,monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f2f2f2';
+    for (let j = 0; j < glyphs.length; j += 4) { ctx.globalAlpha = glyphs[j + 3]; ctx.fillText(glyphs[j + 2], glyphs[j] * CW, glyphs[j + 1] * CH); }
+    counts.letters = glyphs.length / 4;
+
+    // ---- glow on the lamp heads and the car ----
+    ctx.globalCompositeOperation = 'lighter';
+    LAMPS.forEach(([lx, hy, , s], k) => {
+      if (lv[k] < .05) return;
+      const g = ctx.createRadialGradient(lx, hy, 0, lx, hy, s * 3.2);
+      g.addColorStop(0, `rgba(255,255,255,${.95 * lv[k]})`); g.addColorStop(.3, `rgba(255,255,255,${.5 * lv[k]})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = 1; ctx.fillStyle = g; ctx.fillRect(lx - s * 3.2, hy - s * 3.2, s * 6.4, s * 6.4);
+    });
+    if (carA > 0) {
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr * 2.2);
+      g.addColorStop(0, `rgba(255,255,255,${carA})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(cx - cr * 2.2, cy - cr * 2.2, cr * 4.4, cr * 4.4);
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    // vignette
+    const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * .35, VW / 2, VH / 2, VH * .75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+    return t;
+  }
+
+  // ================= music =================
+  // generated in code with Web Audio, no audio files: a slow piano-like loop in B-flat minor at 72 BPM
+  // with a soft pad and a hush of wind. Starts on the first click/key; thins out as the lamps go out.
+  const MUSIC = (() => {
+    const BEAT = 60 / 72, BAR = BEAT * 4;
+    const CHORDS = [[46, 49, 53, 60], [42, 46, 49, 53], [49, 53, 56, 60], [41, 44, 48, 51]];   // Bbm(add9), Gbmaj7, Dbmaj7, Fm7 (MIDI)
+    const BASS = [34, 30, 37, 29];
+    const hz = m => 440 * 2 ** ((m - 69) / 12);
+    const mood = { density: .45, bright: 1 };
+    let ac = null, master, bus, keys, wind, nextBar = 0, bar = 0, vol = .6;
+    const gainFor = v => v * v * .9;
+    function impulse(sec) {
+      const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3; }
+      return b;
+    }
+    function voice(type, f, t, dur, peak, att, rel, cutoff, detune, dest) {
+      const o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = type; o.frequency.value = f; o.detune.value = detune;
+      lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = .4;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(peak, t + att);
+      g.gain.setValueAtTime(peak, t + Math.max(att, dur));
+      g.gain.setTargetAtTime(0, t + Math.max(att, dur), rel / 4);
+      o.connect(lp).connect(g).connect(dest);
+      o.start(t); o.stop(t + Math.max(att, dur) + rel + .1);
+    }
+    function key(m, t, v) {                       // a soft piano-like note: fast attack, long decay
+      voice('sine', hz(m), t, .02, .09 * v, .005, 2.6, 4000, 0, keys);
+      voice('triangle', hz(m), t, .02, .025 * v, .005, 1.2, 2200, 4, keys);
+    }
+    function playBar(t, n) {
+      const c = CHORDS[n % 4];
+      for (const m of c) voice('triangle', hz(m), t, BAR, .018, 1.8, 2.4, 500 + 600 * mood.bright, (m % 2 ? -5 : 5), bus);   // pad
+      voice('sine', hz(BASS[n % 4]), t, BAR * .9, .13, .08, 1.6, 220, 0, bus);                                              // bass
+      key(c[0] + 12, t, 1); key(c[2] + 12, t + .02, .7);                                                                      // the chord, rolled
+      for (let k = 1; k < 8; k++) if (hash(n, k, 97) < mood.density) key(c[(k * 3 + n) % 4] + 24 - (k % 4 === 3 ? 12 : 0), t + k * BEAT / 2, .8);   // melody
+    }
+    function schedule() { while (nextBar < ac.currentTime + .8) { playBar(nextBar, bar); nextBar += BAR; bar++; } }
+    function start() {
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      ac = new AudioContext();
+      master = ac.createGain(); master.gain.value = gainFor(vol);
+      const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+      const verb = ac.createConvolver(); verb.buffer = impulse(5);
+      const wet = ac.createGain(); wet.gain.value = .65; verb.connect(wet).connect(master);
+      bus = ac.createGain(); bus.connect(master); bus.connect(verb);
+      keys = ac.createGain(); keys.connect(bus);
+      // wind: looping noise through a slowly moving lowpass
+      const nb = ac.createBuffer(2, ac.sampleRate * 4, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = nb.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+      const src = ac.createBufferSource(); src.buffer = nb; src.loop = true;
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
+      const lfo = ac.createOscillator(), lfoG = ac.createGain(); lfo.frequency.value = .09; lfoG.gain.value = 180; lfo.connect(lfoG).connect(lp.frequency); lfo.start();
+      wind = ac.createGain(); wind.gain.value = .035;
+      src.connect(lp).connect(wind).connect(master); src.start();
+      nextBar = ac.currentTime + .1;
+      setInterval(schedule, 100); schedule();
+    }
+    function setVol(v) { vol = v; if (ac) master.gain.setTargetAtTime(gainFor(v), ac.currentTime, .05); }
+    function setLight(l) { mood.bright = .4 + .6 * l; mood.density = .2 + .3 * l; }
+    return { start, setVol, setLight, get ctx() { return ac; } };
+  })();
+  window.__music = MUSIC;
+  const volR = document.getElementById('volR');
+  volR.value = localStorage.getItem('sb-vol') ?? 60;
+  MUSIC.setVol(volR.value / 100);
+  volR.addEventListener('input', () => { MUSIC.setVol(volR.value / 100); localStorage.setItem('sb-vol', volR.value); MUSIC.start(); });
+  if (!THUMB) { addEventListener('pointerdown', MUSIC.start); addEventListener('keydown', MUSIC.start); }
+  const hintEl = document.getElementById('hint');
+  const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
+
+  // ================= loop =================
+  let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
+  let fpsN = 0, fpsT = performance.now(), fps = 0;
+  window.__seek = (s, p = false) => { tsim = s; paused = p; };
+  function frame(now) {
+    acc += now - last; last = now;
+    if (acc >= 32) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      const t = render(tsim);
+      MUSIC.setLight(counts.lamps / 8);
+      fpsN++;
+      if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+      hudT += dt;
+      if (hudT > .2) {
+        hudT = 0;
+        const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+        hudEl.textContent = pad(`lamps ${counts.lamps}/8`, 12) + pad(`flakes ${counts.flakes}`, 13) + pad(`drops ${counts.drops}`, 11) + `rings ${counts.rings}\nletters ${counts.letters.toLocaleString('en')}`;
+        clockEl.textContent = '● t ' + t.toFixed(2).padStart(5, '0') + 's';
+        cornerEl.textContent = `${fps} fps\n@tahacan3`;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
