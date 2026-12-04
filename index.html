@@ -46,10 +46,12 @@
 
 <script>
   // every scene lives in scenes/<slug>/index.html; add new ones to this list.
-  // size = the preview iframe in px: grid width × 3 and height × 3, so the scene draws 3-px dots
+  // size = the preview iframe in px: for dot scenes grid × 3 (3-px dots); letter scenes draw on a fixed 720×860
   const SCENES = [
     { slug: 'willow-lake', title: 'Willow Lake', note: 'a willow, a swing and the seasons', size: [405, 483] },
     { slug: 'canyon-falls', title: 'Canyon Falls', note: 'a waterfall through winter and spring, day and night', size: [720, 861] },
+    { slug: 'snow-bridge', title: 'Snow Bridge', note: 'lamps, sleet and a river at night, in letters', size: [720, 860] },
+    { slug: 'neon-jelly', title: 'Neon Jelly', note: 'a jellyfish of letters, changing colour on every beat', size: [720, 860] },
   ];
 
   const grid = document.getElementById('grid');

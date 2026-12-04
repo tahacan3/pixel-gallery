@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neon Jelly</title>
+<style>
+  html,body{margin:0;height:100%;background:#020208;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  .wrap{position:relative;line-height:0}
+  canvas{display:block}
+  .mono{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;color:#c8cbe8;
+        text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.5}
+  .hud{position:absolute;left:2.2%;bottom:1.6%}
+  .clock{position:absolute;right:2.2%;top:1.4%}
+  .corner{position:absolute;right:2.2%;bottom:1.6%;text-align:right}
+  .topl{position:absolute;left:2.2%;top:1.4%;display:flex;align-items:center;gap:1.4em;line-height:1}
+  .vol{display:flex;align-items:center;gap:.5em;line-height:1;pointer-events:auto;opacity:.75}
+  .vol:hover{opacity:1}
+  .vol input{width:7em;margin:0;accent-color:#9aa4ff;cursor:pointer}
+  .back{line-height:1;text-decoration:none;pointer-events:auto;opacity:.75}
+  .back:hover{opacity:1}
+  .thumb .mono{display:none}   /* gallery preview: the scene only */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div class="mono clock" id="clock"></div>
+  <div class="mono hud" id="hud"></div>
+  <div class="mono corner" id="corner"></div>
+  <div class="topl">
+    <a class="mono back" id="back" href="../../">← gallery</a>
+    <label class="mono vol" id="vol" title="Volume (music starts on the first click)">♪ <input type="range" id="volR" min="0" max="100"><span id="hint">click for sound</span></label>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ?thumb = live preview inside the gallery: no HUD, no music
+  const THUMB = new URLSearchParams(location.search).has('thumb');
+  if (THUMB) document.body.classList.add('thumb');
+
+  // ================= frame, letter grid and time =================
+  const VW = 720, VH = 860, CW = 8, CH = 12, COLS = VW / CW, ROWS = Math.ceil(VH / CH);
+  const LOOP = 20, BEAT = 2;          // the jelly pulses every 2 s
+
+  // ================= helpers =================
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  const R = (i, s) => hash(i, s, 90);
+  const mixC = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+  function grad(stops, s) {           // colour along a list of evenly spaced stops
+    s = clamp(s) * (stops.length - 1); const k = Math.min(stops.length - 2, Math.floor(s));
+    return mixC(stops[k], stops[k + 1], s - k);
+  }
+
+  // ================= colours =================
+  const FILL = 'acejnortuvxz$&%#@08[]{}<>=+;:!1il|?';                 // letters inside the bell
+  const ARM = 'trcgjzxv+=<>$%&80/\\|';
+  const BLUE = [[40, 80, 230], [220, 232, 255]];                       // the first, striped bell
+  const PALETTES = [                                                    // bell top → rim, one per beat after 6 s
+    [[255, 226, 90], [255, 120, 70], [235, 60, 150], [140, 70, 210]],
+    [[110, 240, 255], [70, 140, 255], [150, 90, 240], [230, 90, 200]],
+    [[150, 255, 120], [40, 210, 170], [40, 160, 230], [90, 80, 220]],
+    [[255, 170, 60], [240, 70, 60], [190, 40, 140], [110, 50, 170]],
+    [[255, 140, 220], [200, 110, 255], [110, 120, 255], [60, 200, 255]],
+    [[255, 240, 160], [250, 190, 70], [210, 110, 40], [140, 60, 50]],
+    [[255, 90, 90], [255, 60, 150], [255, 180, 220], [255, 245, 250]],
+  ];
+  const ARM_COL = [[90, 230, 255], [255, 120, 200], [255, 220, 90], [140, 255, 160], [255, 150, 90], [180, 140, 255], [120, 230, 255]];
+
+  // small jellies in the background (outline letters), my own drawing
+  const SMALL = [' .-""-. ', '/      \\', "'-.~~.-'", ' ) ( ) (', ' ( ) ( )', ' ) ( ) ('];
+  const SMALLS = [[60, 190, [230, 90, 120]], [608, 175, [170, 120, 255]], [40, 520, [90, 120, 255]], [590, 440, [70, 190, 255]]];
+
+  // ================= canvas =================
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const gl = document.createElement('canvas'), gctx = gl.getContext('2d');   // the letters, drawn once and glowed
+  const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock'), cornerEl = document.getElementById('corner');
+  const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
+  let K = 1;
+  function build() {
+    const dpr = window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);
+    K = s * dpr;
+    cv.width = gl.width = Math.round(VW * K); cv.height = gl.height = Math.round(VH * K);
+    cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
+    for (const e of topEls) e.style.fontSize = Math.max(9, VW * s * .0185) + 'px';
+  }
+  addEventListener('resize', build); build();
+
+  // one letter per cell; the brightest wins
+  const cell = new Float32Array(COLS * ROWS), chars = new Array(COLS * ROWS), cols = new Array(COLS * ROWS);
+  function glyph(px, py, ch, col, a) {
+    const c = Math.round(px / CW), r = Math.round(py / CH);
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS || a < .04) return;
+    const k = r * COLS + c;
+    if (cell[k] >= a) return;
+    cell[k] = a; chars[k] = ch; cols[k] = col;
+  }
+
+  // ================= the jelly =================
+  let counts = { beats: 0, tentacles: 0, colours: 0, sparks: 0, letters: 0 };
+  function render(T) {
+    const t = ((T % LOOP) + LOOP) % LOOP;
+    cell.fill(0);
+    const beat = Math.floor(t / BEAT), since = t - beat * BEAT;
+    const pulse = Math.exp(-since * 2.2) * sm(0, .12, since);               // squeeze right after each beat
+    const fadeLoop = sm(0, .5, t) * (1 - sm(19.4, 20, t));
+    counts.beats = beat + 1;
+
+    // stars
+    for (let i = 0; i < 140; i++) {
+      const x = R(i, 1) * VW, y = R(i, 2) * VH, tw = .25 + .3 * Math.sin(T * (.7 + R(i, 3)) + i);
+      const c = R(i, 4) < .7 ? [120, 130, 220] : R(i, 4) < .85 ? [230, 120, 210] : [240, 220, 140];
+      glyph(x, y, R(i, 5) < .5 ? '.' : R(i, 5) < .85 ? '+' : '*', c, tw);
+    }
+    // small background jellies, bobbing
+    SMALLS.forEach(([x0, y0, c], j) => {
+      const y = y0 + 10 * Math.sin(T * .6 + j * 1.7);
+      SMALL.forEach((line, r) => { for (let k = 0; k < line.length; k++) if (line[k] !== ' ') glyph(x0 + k * CW, y + r * CH, line[k], c, .32 * fadeLoop); });
+    });
+
+    // ---- bell ----
+    const form = sm(0, 2.2, t);                                             // particles gather into the bell
+    const cx = 350 + 6 * Math.sin(T * .5), top = 150 - 10 * pulse + 4 * Math.sin(T * .9);
+    const hw = 175 * (1 - .09 * pulse) * mix(.55, 1, sm(0, 3, t)), h = 200 * (1 + .07 * pulse) * mix(.6, 1, sm(0, 3, t));
+    const colourOn = sm(5.6, 6.4, t), pIdx = Math.max(0, beat - 3) % PALETTES.length, pPrev = (pIdx + PALETTES.length - 1) % PALETTES.length;
+    const wave = clamp(since / 1.2);                                         // the new palette washes down from the top
+    counts.colours = t >= 6 ? beat - 2 : 0;
+    const bellCol = (v, u, c, r) => {
+      if (colourOn <= 0) return ((Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0]);
+      const now = grad(PALETTES[pIdx], v), before = grad(PALETTES[pPrev], v);
+      const fresh = beat >= 4 ? (v < wave ? now : before) : now;
+      const striped = (Math.floor((u + 1) * 7) & 1) ? BLUE[1] : BLUE[0];
+      return mixC(striped, fresh, colourOn);
+    };
+    for (let py = top - CH; py < top + h + 70; py += CH) for (let px = cx - hw - CW; px <= cx + hw + CW; px += CW) {
+      const u = (px - cx) / hw, v = (py - top) / h;
+      const rim = 1 + .16 * Math.cos(u * Math.PI / 2) + .05 * Math.sin(u * 9 + T * 2);   // wavy skirt, lower in the middle
+      if (v < 0 || v > rim) continue;
+      const dome = u * u + (v < 1 ? (1 - v) * (1 - v) : 0);
+      if (dome > 1) continue;
+      const c = Math.round(px / CW), r = Math.round(py / CH);
+      if (hash(c, r, 40) > form) {                                          // not gathered yet: a stray particle on its way
+        const a = hash(c, r, 41) * 6.28, d = (1 - form) * 260;
+        glyph(px + Math.cos(a) * d, py + Math.sin(a) * d * .8, '.', bellCol(v, u), .5 * form + .2);
+        continue;
+      }
+      let ch, a = .95;
+      const edge = 1 - dome;
+      if (v < .07) ch = '-';
+      else if (edge < .14) ch = u < 0 ? (v < .7 ? '/' : '|') : (v < .7 ? '\\' : '|');
+      else if (v > rim - .08) ch = '_';
+      else if (Math.abs(((u + 1) * 6) % 1 - .5) < .07 && v > .45) ch = '|';     // radial canals near the rim
+      else { ch = FILL[Math.floor(hash(c, r, Math.floor(T * 2 + hash(c, r, 42) * 4)) * FILL.length)]; a = .72 + .25 * (1 - v); }
+      glyph(px, py, ch, bellCol(v, u), a * fadeLoop);
+    }
+
+    // ---- oral arms: two thick twisting ribbons under the bell ----
+    const armGrow = sm(3, 5, t), armC = colourOn > .5 ? ARM_COL[pIdx] : [90, 200, 255];
+    for (let s = 0; s < 1; s += CH / 300) {
+      const py = top + h * .72 + s * 300 * armGrow;
+      if (s > armGrow) break;
+      for (const side of [-1, 1]) {
+        const x0 = cx + side * 26 + 18 * Math.sin(s * 5 + T * .8 + side) - 40 * s * s, w = (30 - 14 * s) * (1 + .3 * Math.sin(s * 12 + T * 2 + side));
+        for (let dx = -w; dx <= w; dx += CW) {
+          const c = Math.round((x0 + dx) / CW), r = Math.round(py / CH);
+          const ch = Math.abs(dx) > w - CW ? (side < 0 ? '|' : '/') : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
+          glyph(x0 + dx, py, ch, side < 0 ? armC : mixC(armC, bellCol(.95, 0), .4), (.85 - .35 * s) * fadeLoop);
+        }
+      }
+    }
+
+    // ---- tentacles: 14 thin lines from the rim, drifting left as they hang ----
+    const tentGrow = sm(3.4, 5, t);
+    counts.tentacles = Math.round(14 * clamp(tentGrow * 1.05));
+    for (let k = 0; k < 14; k++) {
+      if (k >= counts.tentacles) break;
+      const u0 = -.92 + 1.84 * k / 13, x0 = cx + u0 * hw * .95, y0 = top + h * (1 + .12 * Math.cos(u0 * Math.PI / 2)) - 4;
+      const len = (300 + 140 * R(k, 6)) * tentGrow;
+      let px = x0, prev = x0;
+      for (let d = 0; d < len; d += CH) {
+        const s = d / 440;
+        px = x0 + 22 * Math.sin(s * 6 + T * (.8 + .3 * R(k, 7)) + k) * s - 90 * s * s * (.6 + .6 * R(k, 8)) + u0 * 25 * s;
+        const dx = px - prev; prev = px;
+        const ch = Math.abs(dx) < 2.5 ? '|' : dx < 0 ? '/' : '\\';
+        glyph(px, y0 + d, ch, mixC(bellCol(.98, u0), [255, 200, 220], .35), (.62 - .4 * s) * fadeLoop);
+      }
+    }
+
+    // ---- sparks: small bursts on some beats, fireworks near the end ----
+    let sp = 0;
+    const BURSTS = [[8.5, 6, 0], [10.5, 5, 1], [12.5, 7, 2], [14.5, 6, 3], [16.4, 90, 4], [18.9, 90, 5]];
+    for (const [t0, n, id] of BURSTS) {
+      const age = t - t0; if (age < 0 || age > 1.8) continue;
+      const bx = cx + (R(id, 20) - .5) * 360, by = top + (R(id, 21) - .2) * 320;
+      for (let i = 0; i < n; i++) {
+        const a = R(i, 22 + id) * 6.28, v = (n > 20 ? 220 : 90) * (.4 + .6 * R(i, 23 + id));
+        const dist = v * (1 - Math.exp(-age * 2.2)) / 2.2, fall = 30 * age * age;
+        const x = bx + Math.cos(a) * dist, y = by + Math.sin(a) * dist + fall, f = 1 - age / 1.8;
+        const c = grad(PALETTES[(pIdx + i) % PALETTES.length], R(i, 24));
+        glyph(x, y, f > .6 ? '*' : f > .3 ? '+' : '.', c, f); sp++;
+        if (n > 20) glyph(x - Math.cos(a) * 10, y - Math.sin(a) * 10, '.', c, f * .5);   // a short trail
+      }
+    }
+    counts.sparks = sp;
+
+    // ---- draw the letters onto the glow layer ----
+    gctx.setTransform(K, 0, 0, K, 0, 0);
+    gctx.clearRect(0, 0, VW, VH);
+    gctx.font = '600 11px ui-monospace,Consolas,monospace'; gctx.textAlign = 'center'; gctx.textBaseline = 'middle';
+    let n = 0;
+    for (let k = 0; k < cell.length; k++) {
+      const a = cell[k]; if (a <= 0) continue;
+      const c = cols[k];
+      gctx.fillStyle = `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a.toFixed(2)})`;
+      gctx.fillText(chars[k], (k % COLS) * CW, Math.floor(k / COLS) * CH);
+      n++;
+    }
+    counts.letters = n;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+    ctx.fillStyle = '#020208'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = .9; ctx.filter = `blur(${6 * K}px)`; ctx.drawImage(gl, 0, 0);   // neon glow
+    ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.drawImage(gl, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    return t;
+  }
+
+  // ================= music =================
+  // generated in code with Web Audio, no audio files: a slow, deep, underwater loop in F major at 60 BPM.
+  // A low heartbeat lands every 2 s with the jelly's pulse; glassy notes and a swelling pad drift above.
+  const MUSIC = (() => {
+    const B = 1, BAR = 4;
+    const CHORDS = [[53, 57, 60, 64], [46, 50, 53, 57], [50, 53, 57, 64], [48, 52, 55, 57]];   // Fmaj7, Bbmaj7, Dm9, C6 (MIDI)
+    const BASS = [41, 46, 38, 36];
+    const hz = m => 440 * 2 ** ((m - 69) / 12);
+    let ac = null, master, bus, nextBar = 0, bar = 0, vol = .6, density = .3;
+    const gainFor = v => v * v * .9;
+    function impulse(sec) {
+      const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2.5; }
+      return b;
+    }
+    function voice(type, f, t, dur, peak, att, rel, cutoff, detune, dest, bend = 0) {
+      const o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = type; o.frequency.setValueAtTime(f, t); if (bend) o.frequency.exponentialRampToValueAtTime(f * bend, t + .25);
+      o.detune.value = detune;
+      lp.type = 'lowpass'; lp.frequency.value = cutoff; lp.Q.value = .5;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(peak, t + att);
+      g.gain.setValueAtTime(peak, t + Math.max(att, dur));
+      g.gain.setTargetAtTime(0, t + Math.max(att, dur), rel / 4);
+      o.connect(lp).connect(g).connect(dest);
+      o.start(t); o.stop(t + Math.max(att, dur) + rel + .1);
+    }
+    function playBar(t, n) {
+      const c = CHORDS[n % 4];
+      for (const m of c) for (const d of [-8, 8]) voice('sawtooth', hz(m), t, BAR + .5, .012, 2, 3, 700, d, bus);   // swelling pad
+      voice('sine', hz(BASS[n % 4]), t, BAR * .9, .12, .4, 2, 200, 0, bus);                                     // bass
+      for (const k of [0, 2]) voice('sine', 70, t + k * B, .05, .35, .005, .5, 300, 0, bus, .6);               // heartbeat with the pulse
+      for (let k = 0; k < 8; k++) if (hash(n, k, 98) < density)                                                // glassy notes
+        voice('sine', hz(c[(k + n) % 4] + 24), t + k * B / 2, .02, .05, .003, 2.2, 7000, 0, bus);
+      if (hash(n, 9, 98) < .5) voice('sine', 900 + 600 * hash(n, 10, 98), t + 1.5, .02, .03, .002, .2, 4000, 0, bus, 1.8);   // a bubble
+    }
+    function schedule() { while (nextBar < ac.currentTime + .8) { playBar(nextBar, bar); nextBar += BAR; bar++; } }
+    function start() {
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      ac = new AudioContext();
+      master = ac.createGain(); master.gain.value = gainFor(vol);
+      const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+      const verb = ac.createConvolver(); verb.buffer = impulse(5.5);
+      const wet = ac.createGain(); wet.gain.value = .7; verb.connect(wet).connect(master);
+      bus = ac.createGain(); bus.connect(master); bus.connect(verb);
+      nextBar = ac.currentTime + .1;
+      setInterval(schedule, 100); schedule();
+    }
+    function setVol(v) { vol = v; if (ac) master.gain.setTargetAtTime(gainFor(v), ac.currentTime, .05); }
+    function setColour(on) { density = .2 + .3 * on; }
+    return { start, setVol, setColour, get ctx() { return ac; } };
+  })();
+  window.__music = MUSIC;
+  const volR = document.getElementById('volR');
+  volR.value = localStorage.getItem('jf-vol') ?? 60;
+  MUSIC.setVol(volR.value / 100);
+  volR.addEventListener('input', () => { MUSIC.setVol(volR.value / 100); localStorage.setItem('jf-vol', volR.value); MUSIC.start(); });
+  if (!THUMB) { addEventListener('pointerdown', MUSIC.start); addEventListener('keydown', MUSIC.start); }
+  const hintEl = document.getElementById('hint');
+  const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
+
+  // ================= loop =================
+  let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
+  let fpsN = 0, fpsT = performance.now(), fps = 0;
+  window.__seek = (s, p = false) => { tsim = s; paused = p; };
+  function frame(now) {
+    acc += now - last; last = now;
+    if (acc >= 32) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      const t = render(tsim);
+      MUSIC.setColour(counts.colours > 0 ? 1 : 0);
+      fpsN++;
+      if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+      hudT += dt;
+      if (hudT > .2) {
+        hudT = 0;
+        const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+        hudEl.textContent = pad(`beats ${counts.beats}`, 10) + pad(`tentacles ${counts.tentacles}`, 15) + pad(`colours ${counts.colours}`, 12) + `sparks ${counts.sparks}\nletters ${counts.letters.toLocaleString('en')}`;
+        clockEl.textContent = '● t ' + t.toFixed(2).padStart(5, '0') + 's';
+        cornerEl.textContent = `${fps} fps\n@tahacan3`;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
