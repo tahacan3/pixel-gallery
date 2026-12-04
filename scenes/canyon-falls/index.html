@@ -105,11 +105,27 @@
   const LTOP = [[0, 86], [110, 96], [210, 114], [270, 134], [302, 150]];        // left cliff top: x → y
   const RTOP = [[476, 142], [530, 128], [600, 102], [660, 80], [720, 66]];      // right cliff top: x → y
   const EDGE_L = [[150, 302], [215, 292], [262, 246], [330, 224], [520, 214], [760, 206]];   // left wall: sunlit face | shaded inner face (y → x)
-  const GROUND = [[0, 690], [200, 714], [330, 748], [400, 760], [480, 758], [560, 740], [650, 712], [720, 700]];
-  const STREAM = [[440, 776], [436, 800], [462, 826], [530, 848], [620, 870]];  // stream centre line: out of the pool, bending to the bottom right
-  const LBANK = [[778, 404], [810, 398], [840, 404], [880, 420]];              // left bank: y → x
-  const RBANK = [[470, 784], [530, 804], [600, 822], [670, 838], [740, 850]];  // right bank: x → y (it runs down to the right)
-  const POOL = [440, 774, 200, 22];                                             // the pool at the foot: cx, cy, rx, ry
+  // the meadow slopes down from both sides to the stream (measured on the reference)
+  const GROUND = [[0, 712], [85, 722], [150, 740], [210, 758], [280, 778], [350, 794], [430, 800], [510, 796], [600, 780], [680, 768], [720, 764]];
+  const STREAM = [[440, 808], [452, 826], [490, 842], [560, 856], [640, 868]];  // stream centre line (for things afloat)
+  const POOL = [430, 788, 150, 16];                                             // the pool at the foot: cx, cy, rx, ry
+  // water: the pool under the falls, and the stream leaving it, widening toward the bottom on both sides
+  const WATER = [[282, 788], [330, 777], [430, 772], [530, 775], [578, 786], [560, 797], [505, 804], [470, 808],
+                 [550, 822], [650, 838], [730, 851], [730, 870], [290, 870], [300, 858], [385, 845], [428, 832], [436, 814],
+                 [400, 806], [330, 800], [288, 795]];
+  const SHORES = [[[288, 795], [330, 800], [400, 806], [436, 814], [428, 832], [385, 845], [300, 858], [290, 870]],
+                  [[578, 786], [560, 797], [505, 804], [470, 808], [550, 822], [650, 838], [730, 851]]];   // the near shores get muddy banks
+  function inPoly(x, y, P) {
+    let c = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++)
+      if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
+    return c;
+  }
+  function shoreDist(x, y) {
+    let d = 1e9;
+    for (const L of SHORES) for (let k = 0; k < L.length - 1; k++) d = Math.min(d, segDist(x, y, L[k][0], L[k][1], L[k + 1][0], L[k + 1][1]));
+    return d;
+  }
   const PINES_FAR = 7;
   const PINES = [[40, 102, 62, 26], [86, 100, 52, 22], [130, 104, 70, 30], [176, 106, 40, 20], [584, 96, 54, 24], [630, 88, 66, 30], [678, 80, 72, 32],
                  [22, 96, 88, 40], [66, 94, 70, 32], [108, 98, 92, 44], [150, 100, 56, 28], [196, 106, 46, 24],
@@ -144,11 +160,11 @@
   const TWIGS = [[175, 505, 166, 478], [158, 532, 148, 505], [205, 515, 216, 490], [240, 538, 262, 548], [250, 508, 270, 498], [196, 566, 216, 560],
                  [236, 604, 264, 606], [140, 562, 118, 551], [100, 588, 84, 577], [178, 600, 172, 574], [300, 600, 318, 592], [182, 640, 178, 612]];
   const onTwig = (px, py) => { for (const [ax, ay, bx, by] of TWIGS) if (segDist(px, py, ax, ay, bx, by) < 2.2) return true; return false; };
-  const BUSHES = [[692, 706, 40, 34], [652, 726, 30, 22], [22, 676, 40, 30]];
+  const BUSHES = [[30, 690, 50, 42], [700, 700, 46, 52], [662, 738, 34, 22]];
   const MOON = [405, 70, 21];
 
   const fallL = y => curve(FALL_L, y), fallR = y => curve(FALL_R, y);
-  const streamW = py => mix(40, 70, clamp((py - 776) / 90));                     // half width (for things afloat)
+  const streamW = py => mix(30, 60, clamp((py - 808) / 60));                     // half width (for things afloat)
 
   // ================= colour tables =================
   const SKY = { w: [[150, 162, 196], [236, 214, 198]], s: [[92, 148, 212], [178, 210, 234]] };
@@ -157,8 +173,8 @@
 
   const CROWN_C = { w: lut([[0, [74, 78, 132]], [.3, [136, 142, 198]], [.6, [200, 206, 240]], [.85, [238, 240, 252]], [1, [255, 255, 255]]]),
                     s: lut([[0, [120, 48, 88]], [.3, [196, 100, 146]], [.6, [240, 156, 190]], [.85, [255, 200, 222]], [1, [255, 232, 242]]]) };
-  const GRASS = lut([[0, [46, 92, 40]], [.4, [80, 138, 50]], [.75, [130, 180, 66]], [1, [182, 214, 100]]]);
-  const SNOW = lut([[0, [160, 170, 204]], [.5, [206, 214, 236]], [1, [246, 248, 253]]]);
+  const GRASS = lut([[0, [38, 78, 36]], [.3, [70, 124, 46]], [.55, [112, 164, 56]], [.8, [164, 200, 72]], [1, [210, 228, 116]]]);   // deep shade → sunlit lime
+  const SNOW = lut([[0, [138, 148, 196]], [.3, [176, 186, 222]], [.6, [214, 220, 240]], [1, [248, 250, 254]]]);   // blue shadow → sunlit
   const PINE = lut([[0, [22, 54, 40]], [.5, [42, 90, 56]], [1, [84, 140, 74]]]);
   const C_TMP = [0, 0, 0];
 
@@ -359,32 +375,35 @@
         rockColour(x, y, px, py, px < mid ? px - fl : fr - px, px < mid ? 0 : 1, season, r1, o);
         ML = 1.2;
       }
-      // ground, pool and stream
-      if (py > gTop) {
-        const pool = ((px - POOL[0]) / POOL[2]) ** 2 + ((py - POOL[1]) / POOL[3]) ** 2;
-        const xl = curve(LBANK, py) + 12 * (vn(py * .05, 1, 84) - .5), yr = px >= 460 ? curve(RBANK, px) + 8 * (vn(px * .05, 2, 85) - .5) : -1e9;
-        const inStream = py > 778 && px > xl && (px < 470 || py > yr);
-        const bankL = py > 778 && px <= xl && px > xl - 13, bankR = px >= 460 && py <= yr && py > yr - 13 && px > xl;
-        if (inStream || pool < 1) {
-          K = 7; ML = 1;
-          const s = .5 + (fbm(px * .03, py * .12, 67) - .5) * .5;
-          if (season) { o[0] = mix(70, 150, s); o[1] = mix(120, 196, s); o[2] = mix(180, 232, s); }
-          else { o[0] = mix(92, 170, s); o[1] = mix(118, 196, s); o[2] = mix(164, 228, s); }
-        } else if ((bankL || bankR || (pool >= 1 && pool < 1.22 && py > POOL[1])) && py > gTop + 4) {
-          K = 6; ML = .6;                                                            // muddy banks, darker at the water's edge
-          const e = bankL ? (xl - px) / 13 : bankR ? (yr - py) / 13 : (pool - 1) / .22, s = .3 + .45 * e + .25 * (r1 - .5) + .2 * (vn(px * .1, py * .1, 82) - .5);
-          if (season) { o[0] = mix(78, 150, s); o[1] = mix(48, 96, s); o[2] = mix(34, 62, s); }
-          else { o[0] = mix(70, 124, s); o[1] = mix(48, 86, s); o[2] = mix(46, 80, s); if (e > .55 && hash(x, y, 83) > .45) ramp(SNOW, .7 + .3 * r1, o); }
-        } else {
-          K = 6;
-          const n = fbm(px * .035, py * .07, 68), blade = vn(px * .3, py * .05, 69);
-          const drift = (fbm(px * .01, (py - 5) * .026, 75) - fbm(px * .01, (py + 5) * .026, 75)) * 2.2;   // soft banks catch the light
-          const lit = .2 * (1 - px / 720) + .15 * sm(gTop + 40, gTop, py) + drift;
-          const patch = .22 * (vn(px * .03, py * .06, 81) - .5) - .18 * sm(760, 860, py) * (1 - px / 720);   // clumps, darker foreground
-          ML = .9 + .5 * lit;
-          season ? ramp(GRASS, .25 + .5 * n + .3 * (blade - .5) + lit + patch, o) : ramp(SNOW, .35 + .45 * n + .15 * (blade - .5) + lit + patch * .6, o);
-          if (!season && r1 > .985) { o[0] = o[1] = o[2] = 255; }
-        }
+      // water, banks and meadow
+      const wx = px + 8 * (vn(px * .05, py * .08, 84) - .5), wy = py + 4 * (vn(px * .07, py * .05, 85) - .5);   // ragged shores
+      const wet = py > 770 && inPoly(wx, wy, WATER), sd = wet || py < 790 ? 1e9 : shoreDist(wx, wy);
+      if (wet) {
+        K = 7; ML = 1;
+        const s = .5 + (fbm(px * .03, py * .12, 67) - .5) * .5;
+        if (season) { o[0] = mix(70, 150, s); o[1] = mix(120, 196, s); o[2] = mix(180, 232, s); }
+        else { o[0] = mix(92, 170, s); o[1] = mix(118, 196, s); o[2] = mix(164, 228, s); }
+      } else if (sd < 13 && py > gTop - 6) {
+        K = 6; ML = .6;                                                              // muddy banks, darker at the water's edge
+        const e = sd / 13, s = .3 + .45 * e + .25 * (r1 - .5) + .2 * (vn(px * .1, py * .1, 82) - .5);
+        if (season) { o[0] = mix(78, 150, s); o[1] = mix(48, 96, s); o[2] = mix(34, 62, s); }
+        else { o[0] = mix(70, 124, s); o[1] = mix(48, 86, s); o[2] = mix(46, 80, s); if (e > .55 && hash(x, y, 83) > .45) ramp(SNOW, .7 + .3 * r1, o); }
+      } else if (py > gTop) {
+        // meadow: clumps of grass in bands along the slope, a bright crest, lighter toward the stream, shade under the tree and bench
+        K = 6;
+        const across = py - (px < 440 ? .3 : -.22) * (px - 440);                       // runs along each hillside
+        const band = vn(px * .022, across * .085, 86);
+        const c = (u, v) => vn(u * .08, v * .16, 87);
+        const tuft = sm(.6, .7, c(px, across)), tuftTop = tuft > .5 ? 0 : sm(.6, .7, c(px, across + 5));   // a clump, and the lit grass just above it
+        const crest = sm(gTop + 14, gTop + 2, py);
+        const ts = clamp(1 - ((px - 172) / 86) ** 2 - ((py - 774) / 15) ** 2), bs = clamp(1 - ((px - 256) / 52) ** 2 - ((py - 812) / 8) ** 2);
+        let sg = .56 + .24 * sm(320, 50, Math.abs(px - 450)) + .16 * (band - .5) - .2 * tuft + .16 * tuftTop + .26 * crest - .22 * sm(180, 0, px) * sm(860, 740, py);   // darker only up in the left corner
+        sg += .16 * (vn(px * .3, py * .06, 69) - .5) + (r1 - .5) * .08 - .3 * ts - .35 * bs - .14 * sm(800, 860, py);
+        sg = Math.floor(clamp(sg) * 4.99 + (hash(x, y, 89) - .5) * .8) / 4;          // stepped tones, speckled where they meet
+        ML = .75 + .5 * sg;
+        season ? ramp(GRASS, sg, o) : ramp(SNOW, .15 + .85 * sg, o);
+        if (season && hash(x, y, 88) > .992 && sg > .4) { o[0] = 248; o[1] = 240; o[2] = 206; }   // a few small flowers
+        if (!season && tuft > .5 && hash(x, y, 90) > .9) { o[0] = 92; o[1] = 104; o[2] = 96; }    // grass tips poking through the snow
       }
       // bushes
       for (const [cx, cy, rx, ry] of BUSHES) {
@@ -396,18 +415,38 @@
           if (!season && s < .25 && hash(x, y, 80) > .5) { o[0] = 70; o[1] = 62; o[2] = 76; }   // twigs through the snow
         }
       }
-      // bench: nearly head-on; two posts carry two back planks, a seat in front, the right end shows its depth
+      // bench in 3/4 view from behind, as on the reference: the right end is nearer, so everything slopes down to the right;
+      // the seat shows as its own surface below the back (lit top, shaded front edge) and runs on to the far leg; gaps let the ground show
       {
-        const onBack = px >= 214 && px < 280 && ((py >= 764 && py < 771) || (py >= 776 && py < 782));
-        const onPost = ((px >= 218 && px < 224) || (px >= 270 && px < 276)) && py >= 760 && py < 814;
-        const onTop = px >= 214 && px < 294 && py >= 787 && py < 792;                 // seat surface, lit
-        const onFront = px >= 212 && px < 284 && py >= 792 && py < 798;              // seat front edge, shaded
-        const onLeg = ((px >= 214 && px < 219) || (px >= 278 && px < 283)) && py >= 798 && py < 816 || (px >= 289 && px < 293 && py >= 792 && py < 808);
-        if (onBack || onPost || onTop || onFront || onLeg) {
-          K = 9; ML = onTop ? 1.25 : .55;
-          const c = (onTop ? 1.12 : onBack ? 1 : onFront ? .78 : .6) * (.92 + .16 * r1);
-          o[0] = 128 * c; o[1] = 84 * c; o[2] = 54 * c;
-          if (!season && (onTop || (onBack && py < 767) || (onBack && py >= 776 && py < 778))) ramp(SNOW, .82 + .15 * r1, o);
+        const PS = .08;                                                                // perspective slope of the long edges
+        const bt = 766 + PS * (px - 210);                                             // top of the back
+        let part = 0, row = 0;                                                         // 1 back plank, 2 seat top, 3 seat front, 4 post, 5 leg
+        if (px >= 214 && px < 297) {                                                   // the seat: a slanted slab under the back
+          const st = 789 + .06 * (px - 214);
+          if (py >= st && py < st + 3.5) part = 2; else if (py >= st + 3.5 && py < st + 10) { part = 3; row = py - st; }
+        }
+        if ((px >= 229 && px < 233 && py >= 797 && py < 810) || (px >= 282 && px < 287 && py >= 805 && py < 816)) part = 5;   // short seat legs
+        if (px >= 210 && px < 277)                                                     // two thick back planks, overhanging the posts
+          for (let k = 0; k < 2; k++) { const t = bt + 12 * k; if (py >= t && py < t + 8) { part = 1; row = py - t; } }
+        if (px >= 288 && px < 294 && py >= 782 && py < 813) part = 4;                 // the far end's leg
+        if (px >= 215 && px < 222 && py >= 761 && py < 812) part = 4;                 // back posts, the near (right) one lower and longer
+        if (px >= 265 && px < 272 && py >= 770 && py < 818) part = 4;
+        if (part) {
+          K = 9;
+          const g = .94 + .1 * r1 + .1 * (vn(px * .25, py * .3, 91) - .5);         // wood grain
+          let c;
+          if (part === 4 || part === 5) {
+            const edge = px < 217 || (px >= 265 && px < 267) || (px >= 288 && px < 290);
+            c = edge ? [96, 66, 44] : [64, 44, 30];                                   // dark posts, lit on their left edge
+          } else if (part === 1) {
+            const endGrain = px < 212 || px >= 275;
+            c = endGrain ? [92, 60, 40] : row < 2 ? [178, 128, 88] : row >= 6.5 ? [100, 66, 42] : [142, 97, 61];
+          } else if (part === 2) c = [168, 118, 80];                                    // the seat's top catches the light
+          else c = row < 6 ? [110, 72, 46] : [80, 52, 34];                              // its front edge in shade
+          o[0] = c[0] * g; o[1] = c[1] * g; o[2] = c[2] * g;
+          ML = (part === 1 && row < 2) || part === 2 ? 1.25 : .5;
+          if (!season && ((part === 1 && row < 2.5) || part === 2 || (part === 4 && py < (px < 222 ? 764 : px < 273 ? 773 : 785))) && hash(x, y, 92) > .12)
+            ramp(SNOW, .8 + .2 * r1, o);                                               // snow on every upward face
         }
       }
       // the tree: trunk and branches, then the crown
@@ -417,7 +456,7 @@
         const tx = curve(TRUNK.map(([a, b]) => [b, a]).reverse(), py), rel = (px - tx) / 11;
         let s = .55 + .35 * sm(.2, -.8, rel) - .25 * sm(.2, 1, rel) + .2 * (r1 - .5);
         if (vn(px * .6, py * .08, 333) < .3) s *= .6;
-        o[0] = 88 * s; o[1] = 58 * s; o[2] = 52 * s;
+        o[0] = 128 * s; o[1] = 84 * s; o[2] = 58 * s;                               // warm mid-brown, not black
       }
       if (!br && py > 760 && py < 790) {                                            // root flare
         const tx = 166, w = 10 + 14 * sm(760, 790, py) * (.6 + .4 * vn(px * .2, 3, 334));
@@ -634,6 +673,50 @@
   const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(b => (b + .5) / 16 - .5);
   const STEP = 255 / 31;
   const quant = (c, d) => Math.round(clamp(c + d * STEP, 0, 255) / STEP) * STEP;   // ordered dither to 32 levels
+  const VG = new Float32Array(N);                                                  // vignette, once
+  for (let i = 0; i < N; i++) {
+    const x = i % W, y = (i - x) / W, dd = Math.hypot((x + .5) / W - .5, ((y + .5) / H - .5) * .9);
+    VG[i] = 1 - .5 * Math.pow(Math.max(0, dd - .42) * 1.9, 1.4);
+  }
+
+  // ---- limited palette fitted to the painting itself (median cut over sample frames of all four phases) ----
+  const NOPAL = new URLSearchParams(location.search).has('nopal');                // to compare without it
+  const PDITH = 22;                                                                // dither amplitude between palette colours
+  let PAL = null;
+  const PMAP = new Int16Array(32768).fill(-1);                                     // 15-bit RGB → palette index, filled as needed
+  function fitPalette(pts, n) {
+    let boxes = [pts];
+    while (boxes.length < n) {                                                     // split the box with the largest range × √count
+      let bi = -1, best = 0, bc = 0;
+      boxes.forEach((b, i) => {
+        if (b.length < 2) return;
+        for (let c = 0; c < 3; c++) {
+          let lo = 1e9, hi = -1e9;
+          for (const q of b) { if (q[c] < lo) lo = q[c]; if (q[c] > hi) hi = q[c]; }
+          const sc = (hi - lo) * Math.sqrt(b.length);
+          if (sc > best) { best = sc; bi = i; bc = c; }
+        }
+      });
+      if (bi < 0 || best < 1) break;
+      const b = boxes[bi].sort((u, v) => u[bc] - v[bc]), mid = b.length >> 1;
+      boxes.splice(bi, 1, b.slice(0, mid), b.slice(mid));
+    }
+    return boxes.map(b => { const m = [0, 0, 0]; for (const q of b) { m[0] += q[0]; m[1] += q[1]; m[2] += q[2]; } return m.map(v => v / b.length); });
+  }
+  function palIndex(r, g, b) {
+    r = clamp(r, 0, 255) | 0; g = clamp(g, 0, 255) | 0; b = clamp(b, 0, 255) | 0;
+    const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
+    let j = PMAP[key];
+    if (j < 0) {
+      let bd = 1e9;
+      for (let k = 0; k < PAL.length; k++) {
+        const q = PAL[k], d = .3 * (q[0] - r) ** 2 + .59 * (q[1] - g) ** 2 + .11 * (q[2] - b) ** 2;
+        if (d < bd) { bd = d; j = k; }
+      }
+      PMAP[key] = j;
+    }
+    return j;
+  }
 
   // ================= scene =================
   let counts = { spray: 0, third: '' };
@@ -647,10 +730,10 @@
   const mistA = new Float32Array(N), iceA = new Float32Array(N);
   // billows of spray at the foot of the falls: cx, cy, r (px)
   const BILLOWS = [[300, 722, 50], [350, 702, 60], [410, 692, 62], [470, 698, 58], [530, 712, 55], [590, 726, 48], [640, 742, 40],
-                   [262, 742, 40], [440, 738, 70], [520, 748, 60], [360, 748, 60],
+                   [262, 742, 40], [440, 738, 70], [520, 748, 60], [360, 748, 60], [330, 776, 45], [420, 782, 55], [505, 780, 50], [575, 772, 40],
                    [560, 668, 55], [610, 640, 58], [665, 612, 52], [700, 660, 48], [640, 690, 60]];   // rising high on the right, over the cliff's foot
   const BIL = new Float32Array(BILLOWS.length * 3);
-  const BX0 = Math.floor(gp(200)), BX1 = W - 1, BY0 = Math.floor(gp(550)), BY1 = Math.ceil(gp(815));
+  const BX0 = Math.floor(gp(200)), BX1 = W - 1, BY0 = Math.floor(gp(550)), BY1 = Math.ceil(gp(835));
 
   function render(T, P) {
     const { t, spring, night, winter } = P, day = 1 - night;
@@ -705,7 +788,7 @@
           }
         }
         // sunlight: slow beams fanning down from the upper left
-        if (day > 0 && sunF[i] > 0) {
+        if (day > 0 && sunF[i] > 0 && K !== 9 && K !== 12) {                       // (the bench and trunk keep their own wood colour)
           const a = sunA[i];
           let bm = .5 + .5 * Math.sin(a * 78 + .9 * drift) * Math.sin(a * 41 - .7 * drift);
           bm = sm(.3, .72, bm) * (.85 + .15 * Math.sin(T * .9));
@@ -716,7 +799,7 @@
         mistA[i] = 0;
         if (m > 0) {
           const nz = .65 * vn(x * .09 + T * .25, y * .13 - T * .4, 51) + .35 * vn(x * .2 - T * .3, y * .25 - T * .5, 55);
-          const a = clamp(sm(.15, .7, m * (.5 + .8 * nz)) * .4);
+          const a = clamp(sm(.15, .7, m * (.5 + .8 * nz)) * .3);
           r = mix(r, 208, a); g = mix(g, 220, a); b = mix(b, 244, a);
           mistA[i] = a;
         }
@@ -728,8 +811,8 @@
             if (f > best) { best = f; bdx = dx; bdy = dy; }
           }
           if (best > 0) {
-            const a = sm(0, .55, best) * .72, lam = clamp(.45 - .5 * bdy - .25 * bdx);   // soft edges, see-through
-            const cr = mix(162, 222, lam), cg = mix(mix(176, 184, spring), 232, lam), cb = mix(214, 248, lam);
+            const a = sm(0, .55, best) * .42, lam = clamp(.45 - .5 * bdy - .25 * bdx);   // soft edges, see-through
+            const cr = mix(150, 210, lam), cg = mix(mix(166, 176, spring), 224, lam), cb = mix(210, 246, lam);   // bluish, so the water shows through
             r = mix(r, cr, a); g = mix(g, cg, a); b = mix(b, cb, a);
             mistA[i] = Math.max(mistA[i], a);
           }
@@ -786,13 +869,15 @@
     const fl = snowflakes(T, P.snow, put), pe = petals(T, t, P.petals, put), ff = fireflies(T, P.flies, put, glow);
     counts.third = P.snow > .5 ? `snowflakes ${fl}` : P.spring > .5 && night < .5 ? `petals ${pe}` : P.flies > .5 ? `fireflies ${ff}` : 'stars 130';
 
-    // ---- output: vignette + ordered dither ----
+    // ---- output: vignette + ordered dither (onto the fitted palette, or 32 levels until it exists) ----
     for (let i = 0; i < N; i++) {
-      const k = i * 3, o = i * 4, x = i % W, y = (i - x) / W;
-      const dd = Math.hypot((x + .5) / W - .5, ((y + .5) / H - .5) * .9);
-      const vg = 1 - .5 * Math.pow(Math.max(0, dd - .42) * 1.9, 1.4);
+      const k = i * 3, o = i * 4, x = i % W, y = (i - x) / W, vg = VG[i];
       const d = BAYER4[(y & 3) * 4 + (x & 3)];
-      const r = quant(buf[k] * vg, d), g = quant(buf[k + 1] * vg, d), b = quant(buf[k + 2] * vg, d);
+      let r, g, b;
+      if (PAL) {
+        const q = PAL[palIndex(buf[k] * vg + d * PDITH, buf[k + 1] * vg + d * PDITH, buf[k + 2] * vg + d * PDITH)];
+        r = q[0]; g = q[1]; b = q[2];
+      } else { r = quant(buf[k] * vg, d); g = quant(buf[k + 1] * vg, d); b = quant(buf[k + 2] * vg, d); }
       pix[o] = r; pix[o + 1] = g; pix[o + 2] = b; pix[o + 3] = 255;
       const gl = glowBuf[i] * 160;
       hpix[o] = Math.max((r - 120) * 1.4, gl); hpix[o + 1] = Math.max((g - 120) * 1.4, gl * .9); hpix[o + 2] = Math.max((b - 120) * 1.4, gl * .6); hpix[o + 3] = 255;
@@ -899,6 +984,18 @@
   const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
 
   // ================= loop =================
+  if (!NOPAL) {                                                                    // sample every phase once, then fit 80 colours
+    const pts = [];
+    for (const T of [1.5, 4, 7.5, 9.5, 12, 14.5, 17.5, 20, 21.7]) {
+      render(T, phase(T));
+      for (let i = 0; i < N; i += 3) {
+        const c = [buf[i * 3] * VG[i], buf[i * 3 + 1] * VG[i], buf[i * 3 + 2] * VG[i]].map(v => clamp(v, 0, 255));
+        const K = kind[i], reps = K === 9 ? 8 : K === 8 || K === 4 || K === 11 ? 4 : 1;   // small, colourful areas (bench, blossom, leaves, ivy) count more
+        for (let r = 0; r < reps; r++) pts.push(c);
+      }
+    }
+    PAL = fitPalette(pts, 80);
+  }
   let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
   let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
   window.__seek = (s, p = false) => { tsim = s; paused = p; };

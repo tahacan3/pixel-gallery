@@ -114,7 +114,28 @@ These came from studying how a reference renders a waterfall scene (an array-per
 - **Billowing mist:** ~16 round billows (cx, cy, r in px) along the falls' foot and up over the side cliff's base, each churning slowly (`±6 px` sine in x and y, `±8%` radius). Coverage = max over billows of `1 − d²/r² + noise·.35`; alpha `sm(0, .55, f)·.72` (hard edges look like cartoon clouds), colour from `(162,176,214)` to `(222,232,248)` by `lam = clamp(.45 − .5·dy − .25·dx)`. A faint elliptical haze (alpha ≤ .4) underneath. Evaluate only inside the billows' bounding box (~11 k dots × 16 billows ≈ 2 ms).
 - **Cliff walls as pillars:** a few vertical pillars of uneven width (edges at e.g. −40, 74, 178, 300, 380 px), x-warped by noise along y; each rounded: `+.12` lit left, `−.2` shaded right; dark clefts at the pillar edges, broken by noise. Strata ledges are chosen per (row, pillar) so a ledge spans most of a pillar (`g` .06–.94) instead of short dashes; snow on the ledge, a shaded band under it. Voronoi polygons on a big wall read as stained glass, especially at night; keep facet tilt weak (`k ≤ .14`). Equal-width pillars with strong gradients read as corrugated metal.
 - **Hanging ivy / snow-laden vines:** ~9 strands ~17 px apart, width `(3 + 4·vn(y·.07))·(1 − .65·q)` px (clumpy, thinning to the tip), lit on the left; green ramp in spring, snow ramp in winter. Thin 2-px lines every 9 px read as a barcode.
-- **Bench:** draw it nearly head-on with axis-aligned planks (two posts, two back planks, lit seat top, shaded front edge, legs, one rear leg for depth). A slanted parallelogram "3/4 view" on a coarse grid reads as crooked.
+- **Water as a measured polygon** (2026-12-04 later): outline the pool + stream as one polygon traced on the reference (point-in-polygon test on a noise-shifted point for ragged shores); muddy banks = a 13 px band by distance to the *near* shore polylines only (no bank under the falls). Paint water regardless of the ground line so the pool can sit above it. Matched the reference better than bank curves `x(y)` / `y(x)`, which break where a shore runs almost level.
+- **Bench from the reference** (2026-12-04 later): seen from behind at a slight angle: two posts, three solid back planks 8 px tall with ~2 px gaps and a lit top row, nearly level (slope .05), the seat reaching right with one front leg. On a 3-px grid, 6 px planks with a .11 slope broke into stair-steps and read as an empty frame; dump the `kind` map around a small object in Node to see exactly which dots it covers.
+- **Making a small object read as 3D (bench, 2026-12-04, user: "make it look 3D like the video"):** study it at 8× on a 5 px grid first. The cues that did it:
+  1. Perspective slope on all long edges toward the nearer end (~.08; .15 looked like it was toppling).
+  2. The nearer post starts and ends lower than the far one.
+  3. A second surface: the seat as its own slab under the back, with a lit top (3 px) and a shaded front edge (6 px), running on to a far leg.
+  4. Gaps between planks that let the background show through.
+  5. Planks overhanging the posts, with darker end grain.
+  6. Dark posts drawn *in front of* the planks, 7 px wide with a 2 px lit left edge.
+  7. A soft shadow ellipse under it on the ground.
+
+  Paint order matters: seat, then planks, then posts. Keep warm scene light (sunbeams) off wood, or it turns red. Give small objects extra weight when fitting a palette (×8 samples), or their colours get mapped to neighbours.
+- **Meadow shading (matched to the reference):**
+  - Texture: coordinates along each hillside (`across = py − slope·(px − x0)`); bands `vn(px·.022, across·.085)`; clumps `vn(px·.08, across·.16)` thresholded `sm(.6, .7)`, darkened −.2, with the grass just above each clump lit +.16.
+  - Crest: a bright band in the top 2–14 px under the ground line (+.26).
+  - Light: brighter toward the stream (`+.24·sm(320, 50, |px − 450|)`) and darker only in the shaded corner. Subtract soft ellipses for the tree and bench shadows.
+  - Tones: stepped into 5 levels with hash speckle. Grass ramp `[38,78,36] → [70,124,46] → [112,164,56] → [164,200,72] → [210,228,116]`; snow ramp `[138,148,196] → … → [248,250,254]`.
+  - Details: a few flowers (`hash > .992`), grass tips through the snow in the clumps.
+  - Lesson: a dark base with strong clumps read as camouflage; the reference is mostly light lime.
+- **Tree trunk colour:** a warm mid-brown `(128,84,58)·s` with a lit left side; near-black trunks look cut out.
+- **Mist over water:** keep billow alpha ≤ ~.42 and their colour bluish so the pool and the cliff foot show through; opaque white billows hide the place the falls lands.
+- **Bench (earlier note):** draw it nearly head-on with axis-aligned planks (two posts, two back planks, lit seat top, shaded front edge, legs, one rear leg for depth). A slanted parallelogram "3/4 view" on a coarse grid reads as crooked.
 - **Stream that fans to one side** (2026-12-04 later): left bank as `x(y)`, right bank as `y(x)` running down toward the corner; water where `x > xL` and (left of the bend or below the right bank); banks = a 13 px band outside each line. Easier to match a reference than a centre line + width.
 - **River out of a pool:** a wide flat ellipse pool at the foot of the falls, the stream centre a gentle S polyline leaving it, half-width growing downstream (62 → 80 px), banks ragged with `d += 14·(vn(p·.04) − .5) + 4·(vn(p·.2) − .5)`, a muddy bank band ~13 px, darker at the water's edge. A centre line that zigzags left-right reads as badly drawn.
 
@@ -143,6 +164,11 @@ Ideas learned from an MIT-licensed ASCII art library; only the techniques are us
 - **Character sets ("looks") to try:** dots ` ·•●`, classic ASCII ` .,-~:;=!*#$@`, dense 70-glyph ramp, numbers, binary ` 01`, blocks ` ░▒▓█`, squares ` ·▪■`, lines ` ╌─━═`. Redraw only the shading cells with a look; keep outline/line-work glyphs as they are.
 - **Brightness × colour:** a cell's perceived darkness is glyph ink × colour luminance. When the glyph carries the shading, lift the colours (raise lightness toward `max(l, .2 + .5·√l)`, keep hue and saturation) so dark cells stay visible.
 - **Palette fitted to the painting (median cut):** sample every other pixel each way; repeatedly split the box with the largest `channel range × √count` at its median on that channel until there are ~32–52 boxes; each box's mean is a palette colour; add the colours of moving things if nothing within distance² 140 exists; sort dark → light. Map each pixel to the nearest colour with weights `.3 / .59 / .11` and cache by 15-bit RGB key. Gives a true limited-palette pixel-art look that still matches the painting.
+- **Fitted palette in practice (Canyon Falls, 2026-12-04, kept by the user):**
+  - Fit once at start-up from ~9 rendered sample frames covering every phase (day/night, both seasons, transitions), so night navy and seasonal colours are in it. Take every 3rd dot after the vignette.
+  - 80 colours. Weight small, important areas ×4 (blossom, leaves, ivy) and ×8 (a wooden bench); without weighting, the blossom went salmon and the wood went red.
+  - Map with Bayer 4×4 dither of amplitude ~22 per channel, with a lazily filled 15-bit lookup table.
+  - Cost: ~1 s more start-up; per frame it is cheaper than 32-level quantising (~8 ms). Keep a `?nopal` switch for A/B screenshots.
 - **Halftone dots sized by brightness:** dot radius from the cell's brightness relative to the frame's own range (stretch between the 4th and 98.5th percentile), gamma ~.62, a small floor (.03) so dark cells keep a speck. If a scene looks dark and empty in dots, spread its luminance first: partial histogram equalisation `want = mix(Y, .05 + .9·rank(Y), k≈.6)`, applied as one gain per pixel so hue is kept.
 - **Glyph level against the palette colour:** with a fitted palette, choose the nearest palette colour, then a level glyph (8 steps `▁…█`) whose ink × that colour's luminance is closest to the painted brightness: smooth tone with no visible steps.
 - **Motion rule worth keeping:** things move because something real moves (birds, cloud, smoke, falling water); avoid twinkle, sweeping glints and breathing brightness as filler.
