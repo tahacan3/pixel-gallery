@@ -247,6 +247,14 @@ Ideas learned from an MIT-licensed ASCII art library; only the techniques are us
 - Don't call expensive noise (fbm) per frame; if you need noise moving with time, a single octave of `vn` is enough.
 - `putImageData` to the small canvas, scale up with `drawImage`; no `getImageData` in the loop.
 - Measure render time with `performance.now()`; for 30 fps stay under 33 ms per frame, aim for < 10 ms.
+- **Start-up time (gallery speed-up, 2026-12-05; user: "opening and loading take long"):** measure each scene's start-up with `performance.getEntriesByType('navigation')[0].loadEventEnd` (an inline script blocks the load event, so this is its start-up). Same-origin iframes share one thread: the gallery showed nothing until the slowest preview finished (all four at ~3.3 s). Profile in Node with `node --cpu-prof` on a stubbed canvas (`bench.js`), and with `--max-inlined-bytecode-size=0` to see which function the time is really in. What helped, in order:
+  - A big per-dot body inside a `for y … for x` loop: V8 optimizes the inner loop on-stack and throws it away at every row ("exit from OSR'd inner loop", 100+ bailouts). Move the body into its own function (`paintDot(x, y)`) and call it from the loop: Canyon Falls painting 950 → 680 ms, identical output.
+  - Median cut over ~300k points (1.4 s) → over a 15-bit colour histogram with mean colour and weight per bin, cut at the weighted median: 6 ms.
+  - A dot mask built with one `drawImage` per dot → one `createPattern(sprite, 'repeat')` fill.
+  - Skip work that cannot matter before the expensive part: lobes whose noise can move the edge by at most `e` are skipped when `d² > 1 + e`; clouds only above their band; light beyond 7× its reach (< .02).
+  - Array destructuring (`const [a, b] = arr[k]`) inside hot loops was measurably slow; index instead.
+  - Check exactness: dump the static arrays from the old and new versions in Node and compare (all 0 differences).
+- **Gallery previews (?thumb):** draw at ~20 fps (`acc ≥ 48`), at a reduced canvas scale (dots fixed at 3 px; letter scenes at dpr .75), and not at all while scrolled out of view (`IntersectionObserver` in the gallery sets `contentWindow.__hold`; the frame loop returns early and keeps `last = now`).
 
 ## 8. Verification and safety
 - The browser pane does not open `file://`: copy the files to a temp folder and serve them with `python -I -m http.server`. Don't leave test files in the project folder.

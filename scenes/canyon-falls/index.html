@@ -302,9 +302,10 @@
   const moonL = new Float32Array(N), shadeMap = new Float32Array(N);
 
   function paint(season, out) {          // season: 0 winter, 1 spring
-
-    const sk = season ? 's' : 'w', o = C_TMP;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) paintDot(x, y, season, out);
+  }
+  function paintDot(x, y, season, out) {   // one dot of the static layer (a function of its own, so the engine optimizes it once)
+      const sk = season ? 's' : 'w', o = C_TMP;
       const i = y * W + x, k3 = i * 3, px = (x + .5) * PX, py = (y + .5) * PX, r1 = hash(x, y, 1);
       let K = 0;
       ML = 1; SHD = 0;
@@ -312,12 +313,12 @@
       // sky gradient + soft clouds
       const sv = clamp(py / 160), sky = SKY[sk];
       o[0] = mix(sky[0][0], sky[1][0], sv); o[1] = mix(sky[0][1], sky[1][1], sv); o[2] = mix(sky[0][2], sky[1][2], sv);
-      const cl = fbm(px * .012 + 3, py * .04, 61) * (1 - sm(110, 150, py));
+      const cl = py < 150 ? fbm(px * .012 + 3, py * .04, 61) * (1 - sm(110, 150, py)) : 0;
       if (cl > .56) { const a = sm(.56, .7, cl); o[0] = mix(o[0], 246, a); o[1] = mix(o[1], 248, a); o[2] = mix(o[2], 252, a); }
       // top trees: pines and two leafy trees
       for (let j = 0; j < PINES.length; j++) {
         const [cx, by, h, w] = PINES[j];
-        if (py > by || py < by - h) continue;
+        if (py > by || py < by - h || Math.abs(px - cx) > .6 * w + 2) continue;
         const rel = (by - py) / h, q = 1 - (rel * 7) % 1;                       // q: 0 at a tier's top → 1 at its drooping hem
         const hw = w / 2 * ((1 - rel) * .9 + .06) * (.3 + .7 * Math.pow(q, .8)) * (1 + (vn(py * .35, j * 7, 310) - .5) * .5);
         const dx = px - cx;
@@ -341,9 +342,9 @@
         const cl = TOPC[j], [x0, x1, y0, y1] = cl.box;
         if (px < x0 || px > x1 || py < y0 || py > y1) continue;
         let best = -9, cdx = 0, cdy = 0, cf = 0;
-        for (const [qx, qy, rx, ry, z] of cl) {
-          const dx = (px - qx) / rx, dy = (py - qy) / ry, f = 1 - dx * dx - dy * dy;
-          if (f > 0 && f + z > best) { best = f + z; cdx = dx; cdy = dy; cf = f; }
+        for (let k = 0; k < cl.length; k++) {
+          const L = cl[k], dx = (px - L[0]) / L[2], dy = (py - L[1]) / L[3], f = 1 - dx * dx - dy * dy;
+          if (f > 0 && f + L[4] > best) { best = f + L[4]; cdx = dx; cdy = dy; cf = f; }
         }
         if (best > -9) {
           K = 4;
@@ -434,7 +435,9 @@
       }
       // bushes
       for (const [cx, cy, rx, ry] of BUSHES) {
-        const dx = (px - cx) / rx, dy = (py - cy) / ry, f = 1 - dx * dx - dy * dy + (fbm(px * .06, py * .06, 70) - .5) * .5;
+        const dx = (px - cx) / rx, dy = (py - cy) / ry;
+        if (dx * dx + dy * dy > 1.25) continue;
+        const f = 1 - dx * dx - dy * dy + (fbm(px * .06, py * .06, 70) - .5) * .5;
         if (f > 0) {
           K = 10; const s = .45 - .4 * dy + (vn(px * .2, py * .2, 79) - .5) * .4 + (r1 - .5) * .2;
           ML = .5 + .8 * clamp(s);
@@ -493,8 +496,9 @@
       let fi = -1, ff = 0, fdx = 0, fdy = 0, n = 0;
       if (px > 6 && px < 374 && py > 384 && py < 704)
         for (let k = 0; k < CROWN.length; k++) {
-          const [cx, cy, rx, ry] = CROWN[k], dx = (px - cx) / rx, dy = (py - cy) / ry;
-          const f = 1 - dx * dx - dy * dy + (vn(px * .22, py * .22, 302 + k) - .5) * .55 + (vn(px * .09, py * .09, 320 + k) - .5) * .5;   // ragged, leafy, lumpy edge
+          const L = CROWN[k], dx = (px - L[0]) / L[2], dy = (py - L[1]) / L[3], d2 = dx * dx + dy * dy;
+          if (d2 > 1.525) continue;                                                 // out of reach even with the largest noise
+          const f = 1 - d2 + (vn(px * .22, py * .22, 302 + k) - .5) * .55 + (vn(px * .09, py * .09, 320 + k) - .5) * .5;   // ragged, leafy, lumpy edge
           if (f > 0) { fi = k; ff = f; fdx = dx; fdy = dy; n++; }
         }
       if (fi >= 0) {
@@ -515,7 +519,6 @@
       kind[i] = K;
       if (!season) { moonL[i] = ML; shadeMap[i] = SHD; }
       out[k3] = o[0]; out[k3 + 1] = o[1]; out[k3 + 2] = o[2];
-    }
   }
   paint(0, baseW); paint(1, baseS);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -674,7 +677,7 @@
 
   function build() {
     const dpr = window.devicePixelRatio || 1;
-    C = Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
+    C = THUMB ? 3 : Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
     cv.width = W * C; cv.height = H * C;
     const cssW = Math.min(innerWidth, innerHeight * W / H);                  // fill the window
     cv.style.width = cssW + 'px'; cv.style.height = cssW * H / W + 'px';
@@ -685,7 +688,7 @@
     const s = sp.getContext('2d'), r = C / 2, gr = s.createRadialGradient(r, r, 0, r, r, r);
     gr.addColorStop(0, '#fff'); gr.addColorStop(.62, '#f2f2f2'); gr.addColorStop(.86, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     s.fillStyle = gr; s.fillRect(0, 0, C, C);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) m.drawImage(sp, x * C, y * C);
+    m.fillStyle = m.createPattern(sp, 'repeat'); m.fillRect(0, 0, mask.width, mask.height);   // one dot per cell
   }
   addEventListener('resize', build); build();
 
@@ -711,24 +714,28 @@
   const PDITH = 22;                                                                // dither amplitude between palette colours
   let PAL = null;
   const PMAP = new Int16Array(32768).fill(-1);                                     // 15-bit RGB → palette index, filled as needed
-  function fitPalette(pts, n) {
-    let boxes = [pts];
-    while (boxes.length < n) {                                                     // split the box with the largest range × √count
+  function fitPalette(pts, n) {                                                   // pts: [r, g, b, weight] (one per colour bin)
+    const wsum = b => { let w = 0; for (const q of b) w += q[3]; return w; };
+    let boxes = [pts], ws = [wsum(pts)];
+    while (boxes.length < n) {                                                     // split the box with the largest range × √weight
       let bi = -1, best = 0, bc = 0;
       boxes.forEach((b, i) => {
         if (b.length < 2) return;
         for (let c = 0; c < 3; c++) {
           let lo = 1e9, hi = -1e9;
           for (const q of b) { if (q[c] < lo) lo = q[c]; if (q[c] > hi) hi = q[c]; }
-          const sc = (hi - lo) * Math.sqrt(b.length);
+          const sc = (hi - lo) * Math.sqrt(ws[i]);
           if (sc > best) { best = sc; bi = i; bc = c; }
         }
       });
       if (bi < 0 || best < 1) break;
-      const b = boxes[bi].sort((u, v) => u[bc] - v[bc]), mid = b.length >> 1;
-      boxes.splice(bi, 1, b.slice(0, mid), b.slice(mid));
+      const b = boxes[bi].sort((u, v) => u[bc] - v[bc]);
+      let acc = 0, mid = 1;                                                        // cut at the weighted median
+      for (; mid < b.length - 1; mid++) { acc += b[mid - 1][3]; if (acc >= ws[bi] / 2) break; }
+      const lo = b.slice(0, mid), hi = b.slice(mid);
+      boxes.splice(bi, 1, lo, hi); ws.splice(bi, 1, wsum(lo), wsum(hi));
     }
-    return boxes.map(b => { const m = [0, 0, 0]; for (const q of b) { m[0] += q[0]; m[1] += q[1]; m[2] += q[2]; } return m.map(v => v / b.length); });
+    return boxes.map((b, i) => { const m = [0, 0, 0]; for (const q of b) { m[0] += q[0] * q[3]; m[1] += q[1] * q[3]; m[2] += q[2] * q[3]; } return m.map(v => v / ws[i]); });
   }
   function palIndex(r, g, b) {
     r = clamp(r, 0, 255) | 0; g = clamp(g, 0, 255) | 0; b = clamp(b, 0, 255) | 0;
@@ -1018,23 +1025,27 @@
 
   // ================= loop =================
   if (!NOPAL) {                                                                    // sample every phase once, then fit 128 colours (80 merged the winter reds into the spring oranges)
-    const pts = [];
+    const HW = new Float64Array(32768), HR = new Float64Array(32768), HG = new Float64Array(32768), HB = new Float64Array(32768);
     for (const T of [1.5, 4, 7.5, 9.5, 12, 14.5, 17.5, 20, 21.7]) {
       render(T, phase(T));
       for (let i = 0; i < N; i += 3) {
-        const c = [buf[i * 3] * VG[i], buf[i * 3 + 1] * VG[i], buf[i * 3 + 2] * VG[i]].map(v => clamp(v, 0, 255));
-        const K = kind[i], reps = K === 9 ? 8 : K === 8 || K === 4 || K === 11 ? 4 : 1;   // small, colourful areas (bench, blossom, leaves, ivy) count more
-        for (let r = 0; r < reps; r++) pts.push(c);
+        const r = clamp(buf[i * 3] * VG[i], 0, 255), g = clamp(buf[i * 3 + 1] * VG[i], 0, 255), b = clamp(buf[i * 3 + 2] * VG[i], 0, 255);
+        const K = kind[i], w = K === 9 ? 8 : K === 8 || K === 4 || K === 11 ? 4 : 1;   // small, colourful areas (bench, blossom, leaves, ivy) count more
+        const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
+        HW[key] += w; HR[key] += r * w; HG[key] += g * w; HB[key] += b * w;
       }
     }
+    const pts = [];
+    for (let k = 0; k < 32768; k++) if (HW[k]) pts.push([HR[k] / HW[k], HG[k] / HW[k], HB[k] / HW[k], HW[k]]);
     PAL = fitPalette(pts, 128);
   }
   let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
   let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
   window.__seek = (s, p = false) => { tsim = s; paused = p; };
   function frame(now) {
+    if (window.__hold) { last = now; requestAnimationFrame(frame); return; }      // a gallery preview out of view
     acc += now - last; last = now;
-    if (acc >= 32) {
+    if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const P = phase(tsim);
       render(tsim, P); draw(); MUSIC.setPhase(P);

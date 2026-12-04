@@ -33,6 +33,8 @@ Public repo: https://github.com/tahacan3/pixel-gallery — GitHub Pages: https:/
 - The browser pane does not open `file://`: copy the folder to a temp folder, serve it with `python -I -m http.server <port> -d <folder>`.
 - **No sound during tests:** set the scene's volume key to 0 in `localStorage` on the test origin before opening it; close the tab and stop the server afterwards, delete the temp folder.
 - While the pane is hidden the browser throttles `requestAnimationFrame` (FPS 1–2, previews stay black). Show the pane before judging.
+- Start-up budget: measure `loadEventEnd` per scene; keep each under ~0.8 s (2026-12-05: Willow Lake 0.05, Neon Jelly 0.01, Snow Bridge 0.35, Canyon Falls 0.77 s). Previews share the gallery's thread, so one slow scene delays all of them. Per-dot bodies of big start-up loops go into their own function (V8 deopts an optimized inner loop at every row otherwise).
+- Every scene's frame loop honours `window.__hold` (set by the gallery for previews out of view) and runs previews at ~20 fps at a reduced canvas scale.
 
 ## Scenes
 - `willow-lake` — 135×161 grid, 21 s season loop, preview 405×483, volume key `gk-vol`. Source folder `Desktop\Claude\Göl Kenarı` (scene notes in its CLAUDE.md).

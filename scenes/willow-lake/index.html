@@ -270,7 +270,7 @@
 
   function build() {
     const dpr = window.devicePixelRatio || 1;
-    C = Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
+    C = THUMB ? 3 : Math.max(3, Math.floor(Math.min(innerWidth * dpr / W, innerHeight * dpr / H)));
     cv.width = W * C; cv.height = H * C;
     const cssW = Math.min(innerWidth, innerHeight * W / H);                  // fill the window
     cv.style.width = cssW + 'px'; cv.style.height = cssW * H / W + 'px';
@@ -281,7 +281,7 @@
     const s = sp.getContext('2d'), r = C / 2, gr = s.createRadialGradient(r, r, 0, r, r, r);
     gr.addColorStop(0, '#fff'); gr.addColorStop(.62, '#f2f2f2'); gr.addColorStop(.86, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     s.fillStyle = gr; s.fillRect(0, 0, C, C);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) m.drawImage(sp, x * C, y * C);
+    m.fillStyle = m.createPattern(sp, 'repeat'); m.fillRect(0, 0, mask.width, mask.height);   // one dot per cell
   }
   addEventListener('resize', build); build();
 
@@ -746,8 +746,9 @@
   window.__seek = (s, p = false) => { tsim = s; paused = p; leaves.length = 0; };
   window.__warm = (sec) => { for (let k = 0; k < sec * 30; k++) step(1 / 30, season(tsim - sec + k / 30)); return leaves.length; };
   function frame(now) {
+    if (window.__hold) { last = now; requestAnimationFrame(frame); return; }      // a gallery preview out of view
     acc += now - last; last = now;
-    if (acc >= 32) {
+    if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const S = season(tsim);
       step(dt, S); render(tsim, S); draw(); MUSIC.setSeason(S);
