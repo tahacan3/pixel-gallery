@@ -1,0 +1,4 @@
+# no audio files in the repo
+*.mp3
+*.wav
+*.ogg

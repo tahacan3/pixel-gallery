@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pixel Gallery</title>
+<meta name="description" content="Small living scenes made of dots.">
+<style>
+  :root{--fg:#f2f2f2;--dim:#8a8a8a;--line:#2a2a2a}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#000;color:var(--fg)}
+  body{font:14px/1.6 ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;
+       max-width:1100px;margin:0 auto;padding:56px 24px 40px}
+  a{color:inherit}
+  header{margin-bottom:48px}
+  h1{font-size:14px;font-weight:400;letter-spacing:.35em;text-transform:uppercase;margin:0 0 8px}
+  header p{margin:0;color:var(--dim)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:40px 28px;list-style:none;margin:0;padding:0}
+  .card{display:block;text-decoration:none}
+  .frame{position:relative;aspect-ratio:135/161;overflow:hidden;border:1px solid var(--line);background:#000;transition:border-color .2s}
+  .card:hover .frame,.card:focus-visible .frame{border-color:var(--fg)}
+  .card:focus-visible{outline:none}
+  /* the scene runs live at its own size (SCENES[].size) and is scaled down to fit the card */
+  .frame iframe{position:absolute;left:0;top:0;border:0;pointer-events:none;
+                transform-origin:0 0;transform:scale(var(--s,.6))}
+  .caption{display:flex;justify-content:space-between;gap:12px;margin-top:12px}
+  .caption .n{color:var(--dim)}
+  .note{color:var(--dim);margin:2px 0 0}
+  footer{margin-top:72px;padding-top:16px;border-top:1px solid var(--line);color:var(--dim);display:flex;justify-content:space-between}
+  footer a{text-decoration:none}
+  footer a:hover{color:var(--fg)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pixel Gallery</h1>
+  <p>Small living scenes made of dots.</p>
+</header>
+
+<ul class="grid" id="grid"></ul>
+
+<footer>
+  <span id="count"></span>
+  <a href="https://github.com/tahacan3">@tahacan3</a>
+</footer>
+
+<script>
+  // every scene lives in scenes/<slug>/index.html; add new ones to this list.
+  // size = the preview iframe in px: grid width × 3 and height × 3, so the scene draws 3-px dots
+  const SCENES = [
+    { slug: 'willow-lake', title: 'Willow Lake', note: 'a willow, a swing and the seasons', size: [405, 483] },
+    { slug: 'canyon-falls', title: 'Canyon Falls', note: 'a waterfall through winter and spring, day and night', size: [720, 861] },
+  ];
+
+  const grid = document.getElementById('grid');
+  document.getElementById('count').textContent = `${SCENES.length} scene${SCENES.length === 1 ? '' : 's'}`;
+  SCENES.forEach((s, i) => {
+    const li = document.createElement('li');
+    li.innerHTML =
+      `<a class="card" href="scenes/${s.slug}/">
+         <div class="frame" data-w="${s.size[0]}"><iframe src="scenes/${s.slug}/?thumb" title="${s.title}" loading="lazy" tabindex="-1" aria-hidden="true" style="width:${s.size[0]}px;height:${s.size[1]}px"></iframe></div>
+         <div class="caption"><span>${s.title}</span><span class="n">${String(i + 1).padStart(2, '0')}</span></div>
+         <p class="note">${s.note}</p>
+       </a>`;
+    grid.appendChild(li);
+  });
+
+  // keep each live preview scaled to its card
+  const ro = new ResizeObserver(entries => {
+    for (const e of entries) e.target.style.setProperty('--s', e.contentRect.width / e.target.dataset.w);
+  });
+  document.querySelectorAll('.frame').forEach(f => ro.observe(f));
+</script>
+</body>
+</html>
