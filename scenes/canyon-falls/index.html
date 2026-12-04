@@ -132,11 +132,21 @@
                  [606, 90, 80, 40], [652, 82, 96, 46], [700, 74, 86, 40]]       // x, base y, height, width
     .map(([x, b, h, w]) => [x, b + 10, h * 1.6, w * 1.45]);                     // drawn large, overlapping the cliff edge
   // the big tree: the crown in three tiers of puffs (cx, cy, rx, ry), measured on the reference; sorted back to front
-  const CROWN = [[178, 442, 52, 36], [122, 478, 44, 30], [238, 470, 46, 30],
-                 [72, 540, 42, 28], [142, 528, 52, 32], [212, 520, 48, 30], [282, 522, 50, 32], [322, 570, 30, 24],
-                 [62, 600, 36, 24], [128, 604, 48, 30], [204, 598, 50, 30], [278, 618, 52, 32], [118, 648, 40, 22], [212, 652, 46, 26], [300, 662, 40, 22]]
-    .map(([x, y, rx, ry]) => [x, y + 4, rx * 1.35, ry * 1.5])                  // grown so the puffs merge into one dense mass
-    .sort((a, b) => a[1] - b[1]);
+  // many small round puffs (cauliflower lobes) filling the reference's silhouette: narrow top, widest in the middle,
+  // a ragged, open underside where the limbs show; sorted back to front
+  const CROWN_SIL = [[408, 30], [440, 100], [490, 140], [540, 158], [600, 160], [645, 140], [690, 96]];   // y → half width
+  const crownCx = py => 178 + .12 * (py - 408);                                 // leans right toward the bottom, as on the reference
+  const CROWN = [];
+  for (let gy = 0; gy < 11; gy++) for (let gx = 0; gx < 12; gx++) {
+    const cy = 414 + gy * 28 + 10 * (hash(gx, gy, 350) - .5), cx = 26 + gx * 28 + (gy & 1) * 14 + 10 * (hash(gx, gy, 351) - .5);
+    if (cy > 690) continue;
+    const hw = curve(CROWN_SIL, cy), r = 24 + 12 * hash(gx, gy, 352);
+    if (Math.abs(cx - crownCx(cy)) > hw - r * .2) continue;                     // the outer puffs stick out: a bumpy outline
+    if (Math.abs(cx - crownCx(cy)) > hw - r * 1.3 && hash(gx, gy, 354) > .72) continue;   // a few missing at the rim: gaps with sky between lobes
+    if (cy > 615 && Math.abs(cx - crownCx(cy)) < 75 && hash(gx, gy, 353) > .3) continue;    // gaps underneath: limbs show
+    CROWN.push([cx, cy, r * 1.08, r * .92]);
+  }
+  CROWN.sort((a, b) => a[1] - b[1]);
   function clusters(env, count, rMin, rMax, seed) {                            // scatter small clusters inside an envelope
     const out = [];
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -267,7 +277,7 @@
       s = .56 + facet(c, 153, -.8, -.35, .14) + .1 * (.5 - f);
       ML = .5 + facet(c, 153, -.55, -.8, .18);
       s += (fbm(px * .03, py * .025, 154) - .5) * .2 - .25 * sm(40, 0, dFall);
-      const lipOn = vn(px * .05, row * 2.3, 156) > .56;
+      const lipOn = vn(px * .05, row * 2.3, 156) > .72;                            // the shaded wall has only a few ledges
       if (c.d2 - c.d1 < .022 && hash(c.id, 3, 157) > .55 && Math.abs(c.dx) > Math.abs(c.dy) * .5) s = .06;   // dark vertical joints between some slabs
       else if (f < .09 && lipOn) ledge = 1;                                         // short ledges
       else if (f < .17 && lipOn) s -= .22;
@@ -473,11 +483,11 @@
       if (fi >= 0) {
         K = 8;
         const lam = clamp(.35 - .35 * fdx - .85 * fdy);                             // lit from above, a little from the left
-        let s = .22 + .72 * lam;
-        if (fdy < 0 && ff < .22) s += .2;                                            // crisp bright top rim
-        if (fdy > .3) s -= .2 * (fdy - .3) / .7;                                     // shaded underside
-        if (n > 1 && ff < .1 && fdy > 0) s = .05;                                    // deep shadow where a puff tucks under the next
-        s += .12 * clamp(.8 - (py - 420) / 260) + (vn(px * .3, py * .3, 77) - .5) * .24 + (r1 - .5) * .12;
+        let s = .06 + .66 * lam;
+        if (fdy < 0 && ff < .3) s += .22;                                            // crisp bright top rim
+        if (fdy > .15) s -= .35 * (fdy - .15) / .85;                                 // shaded underside of each lobe
+        if (n > 1 && ff < .16 && fdy > -.2) s = 0;                                   // deep shadow where a lobe tucks under the next
+        s += .32 * (clamp(.85 - .6 * (py - 410) / 280 - .3 * (px - 188) / 170) - .5) + (vn(px * .3, py * .3, 77) - .5) * .24 + (r1 - .5) * .12;   // whole crown lit from the upper left
         s = Math.floor(clamp(s) * 4.99 + (hash(x, y, 335) - .5) * .9) / 4;           // stepped tones, speckled where they meet
         ramp(CROWN_C[sk], s, o);
         ML = .3 + 1.1 * lam;                                                          // puff tops catch the moon
@@ -792,8 +802,8 @@
           const a = sunA[i];
           let bm = .5 + .5 * Math.sin(a * 78 + .9 * drift) * Math.sin(a * 41 - .7 * drift);
           bm = sm(.3, .72, bm) * (.85 + .15 * Math.sin(T * .9));
-          const L = bm * (.88 + .24 * vn(x * .08 - T * .25, y * .08, 60)) * sunF[i] * day * (.35 + .65 * spring);
-          r += 84 * L; g += 58 * L; b += 18 * L;
+          const L = bm * (.88 + .24 * vn(x * .08 - T * .25, y * .08, 60)) * sunF[i] * day * (.12 + .88 * spring);   // faint in winter
+          r += 56 * L; g += 40 * L; b += 14 * L;
         }
         const m = mistShape[i];                                                    // a faint haze at the foot of the falls
         mistA[i] = 0;
