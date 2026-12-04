@@ -102,6 +102,16 @@ This file collects what was learned on Willow Lake (`../../../index.html`) and l
 - Willow Lake: Fmaj7–Am7–Cmaj7–G6, 64 BPM, one chord per bar; pre-master RMS ≈ 0.1. Slider → gain as `v² · .9` (feels more even than linear).
 - Autoplay policy: create/resume the context on the first `pointerdown`/`keydown`. Expose a debug handle (`window.__music`) and test silently: volume 0 + an `AnalyserNode` on the bus in a temp copy.
 
+## 4c. Letter (ASCII) scenes
+- Two layers work well: a soft **picture** (low-res greyscale or colour, e.g. 180×215 at 4 px, drawn with `imageSmoothingEnabled = true` so it stays blurry) and a **letter grid** on top (8×12 px cells → 90×72 on 720×860, `600 11px monospace`, centred in the cell).
+- Snap every particle to the grid and keep **one letter per cell, the brightest wins** (a `Float32Array` of alphas per cell). This gives the typical ordered ASCII look and caps the cost.
+- Letter vocabulary by role: snow by depth `.` `+` `*`; rain/sleet `/` (two cells per drop, the trailing one dimmer); light halos `#` near the source, `+` then `.` further out, re-rolled a few times a second; water reflections as wobbling rows of `=` (core) and `-` (edge) only on water cells; ripples as `.` on an ellipse (`ry ≈ .3·rx`).
+- Shapes made of letters: edges by direction (`/` `\` `|` `-` `_`), interior from a set of mixed symbols re-picked per cell at ~2 Hz with a per-cell phase so it shimmers instead of flashing.
+- Lights that switch on and off: precompute one light map per lamp (`albedo · gain · exp(−(d/reach)^1.1)`), then the frame is `unlit + Σ level_k · map_k`. Keep `reach` small (≈14 + 4·size px): a wide reach turns a night sky grey.
+- Neon glow: draw the letters to an offscreen canvas, then onto the black frame twice with `lighter`: once with `blur(6px)` and once sharp.
+- 1500–2000 `fillText` calls per frame with changing `fillStyle` cost only ~2 ms; ~30 fps is easy.
+- Gallery preview of a letter scene: the canvas has a fixed 720×860 design size scaled with CSS, so the preview iframe is simply 720×860.
+
 ## 5. ASCII and retro variants
 - ASCII look: map cell brightness to a character ramp (` .:-=+*#%@`); `fillText` with a monospace font or a pre-drawn glyph atlas (faster). Coloured ASCII: glyph colour = cell colour.
 - CRT: darken every other row by 15–25% (scanlines), slight chromatic shift (R channel 1 px right), vignette for the curved edge. Don't overdo it; readability first.
@@ -238,4 +248,7 @@ function music(audio, slider, box, key = 'vol') {
 CSS note: `display:flex` overrides the `hidden` attribute; add `.box[hidden]{display:none}`.
 
 ## 10. Lessons log
+- 2026-12-04 — Gallery: the app opens extra `file://` tabs for edited files and fronts them, so the test tab silently goes to the background (FPS 0–5, previews black). Check `tabs_context`, `tabs_select` the test tab and show the pane before judging speed (all four scenes then ran at ~29 fps).
+- 2026-12-04 — Canyon Falls: evenly spaced horizontal strata with snow on every ledge read as bricks; wavy, slightly tilted layers whose ledges break off (a noise gate per layer) read as rock. Round blob crowns read as cotton; add mid-frequency clump noise to both the edge and the shading.
+- 2026-12-04 — Reference audio: run local Whisper first (all three references were "[Music]" only), then numpy chroma + onset autocorrelation give the key and tempo for an original piece in the same mood.
 - 2026-12-03 — Willow Lake: the stepped corner on the crown's lower edge, the curtain of fronds, the greyish green and the floating trunk were fixed after "it looks bad" feedback (see §4). Raising the glow threshold darkened the scene (see §1). A looping test sound bothered the user (see §8). Public repos must be fully in English; when translating in bulk, replace longer strings first (see §8).
