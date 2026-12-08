@@ -131,13 +131,15 @@
   // tilt = slope of the water (dy/dx). It follows a slow scripted rocking through a spring, and a drag adds to its speed.
   const SEAS = { tilt: 0, w: 0, drift: 0 };
   const rockAt = T => .075 * Math.sin(.8 * T) + .035 * Math.sin(.33 * T + 1.3) + .018 * Math.sin(1.7 * T + .4);
+  // crest shape of the main swell: 0 in the troughs, 1 on a peak; squared so peaks are narrow and troughs broad
+  const crestAt = (x, T) => ((1 + Math.sin(x * .043 - T * 2.0 + 1)) / 2) ** 2;
   function surf(x, T) {
     const swell = 4 + 9 * Math.min(1, Math.abs(SEAS.w) * 2.5);
     return SEA + SEAS.tilt * (x - 345)
-      + swell * .6 * Math.sin(x * .043 - T * 2.0 + 1) + 2.5 * Math.sin(x * .11 + T * 3.1)
+      - swell * 1.5 * (crestAt(x, T) - .35) - 3.5 * (((1 + Math.sin(x * .11 + T * 3.1)) / 2) ** 3 - .3)
       + swell * .5 * Math.sin(x * .021 + T * 1.1) - SEAS.w * 26 * Math.cos(Math.PI * (x - X0) / (XN - X0));
   }
-  const SURF = new Float32Array(COLS);
+  const SURF = new Float32Array(COLS), CREST = new Float32Array(COLS);
 
   // ship pose: it rides the water, slides a little downhill and pitches with the slope (smoothed)
   const SHIPS = { x: SX0, vx: 0, y: SEA, ang: 0, va: 0 };
@@ -294,7 +296,7 @@
     // flash from the bolts in the air
     let F = 0;
     for (const s of STRIKES) F = Math.max(F, boltVis(T - s.t0));
-    for (let c = 0; c < COLS; c++) SURF[c] = surf(c * CW + CW / 2, T);
+    for (let c = 0; c < COLS; c++) { SURF[c] = surf(c * CW + CW / 2, T); CREST[c] = crestAt(c * CW + CW / 2, T); }
 
     // ---- base: wall, table, glass, cork, water, air ----
     const glow = (x, y) => Math.exp(-(((x - SHIPS.x - 20) / 230) ** 2) - (((y - SHIPS.y + 80) / 260) ** 2));   // warm light from the ship
@@ -311,6 +313,10 @@
           put(k, ch, 210 * kk, 135 * kk, 70 * kk, .9, .45, CORK); continue;
         }
         if (ady >= h) {
+          if (x > 640 && x < 652 && ady < NR + 8) { put(k, '|', 90, 225, 135, .8, .25, GLASS); continue; }   // the lip of the neck
+          if (y > TABLE + 2 && y < TABLE + 12 && x > X0 + 20 && x < XN && hash(c, r, 14) < .6) {             // green light through the glass
+            put(k, '-', 60, 150, 90, .3 + .2 * F, .2, WOOD); continue;
+          }
           if (y > TABLE) {                                          // wood: grain along the table, lit by the ship
             const gy = y - TABLE, n = vn(x * .006 + gy * .002, gy * .16, 3) + .3 * vn(x * .05, gy * .5, 4);
             let L = .16 + .75 * Math.exp(-(((x - SHIPS.x) / 300) ** 2)) * Math.exp(-gy / 140) + .25 * F * Math.exp(-gy / 90);
@@ -326,19 +332,24 @@
         }
         // glass edge: dashed green strokes, by the slope of the outline
         const e = h - ady, s = SLOPE[c], perp = e / Math.sqrt(1 + s * s);
-        if (perp < 5.5 || x - X0 < 6) {
-          const m = dy < 0 ? -s : s, ch = x - X0 < 6 && Math.abs(s) > 3 ? '|' : Math.abs(m) < .35 ? '-' : m > 0 ? '\\' : '/';
-          const dash = hash(c, r, 11) < .18 ? .35 : 1, kk = (.65 + .35 * (x > XS ? 1 : 0)) * dash * (1 + .4 * F);
-          put(k, ch, 80 * kk, 215 * kk, 125 * kk, .85, .25, GLASS); continue;
+        const side = x - X0;
+        if (perp < 11 || side < 12) {
+          const inner = perp >= 5.5 && side >= 6;                   // the inner face of the glass: a second, dimmer line
+          if (inner && hash(c, r, 12) < .45) { put(k, '.', 70, 140, 120, .18 + .2 * F, .1, GLASS); continue; }
+          const m = dy < 0 ? -s : s, ch = side < 12 && Math.abs(s) > 3 ? '|' : Math.abs(m) < .35 ? '-' : m > 0 ? '\\' : '/';
+          const dash = hash(c, r, 11) < .18 ? .35 : 1, kk = (.65 + .35 * (x > XS ? 1 : 0)) * dash * (1 + .4 * F) * (inner ? .45 : 1);
+          if (inner && side < 12 && ady < R - 70) put(k, '|', 225, 130, 60, .55 + .3 * F, .4, GLASS);   // warm light caught in the left end
+          else put(k, ch, 80 * kk, 215 * kk, 125 * kk, .85, .25, GLASS);
+          continue;
         }
+        if (perp < 22 && hash(c, r, 13) < .3) { put(k, '.', 60, 120, 105, .12 + .2 * F, .08, GLASS); continue; }   // thickness of the glass
         const sy = SURF[c];
         if (y > sy) {                                               // water
           const d = y - sy;
-          const crest = Math.sin(x * .043 - T * 2.0 + 1);
           let ch, L, rr = 60, gg = 105, bb = 225;
           if (d < CH) {                                             // the surface line, foam on the crests
-            ch = crest > .75 ? '^' : '~'; L = 1.05;
-            if (crest > .6) { rr = 190; gg = 215; bb = 255; }
+            ch = CREST[c] > .8 ? '^' : '~'; L = 1.05;
+            if (CREST[c] > .65) { rr = 200; gg = 225; bb = 255; }
             else { rr = 120; gg = 160; bb = 250; }
           } else {
             const n = vn((x + SEAS.drift) * .045, (y - sy * .4) * .14, 17);
@@ -346,14 +357,19 @@
             if (n < thr) { if (hash(c, r, 21) < .25) { ch = '.'; L = .35; } else { G[k] = 0; KIND[k] = WATER; CD[o4 + 3] = 0; continue; } }
             else {
               const sl = (SURF[Math.min(COLS - 1, c + 1)] - SURF[Math.max(0, c - 1)]) / (2 * CW);
-              ch = d < 34 && sl > .35 ? '\\' : d < 34 && sl < -.35 ? '/' : n > .78 ? '=' : n > .6 ? '~' : n > .5 ? '-' : '_';
-              L = (.95 - .5 * clamp(d / 190)) * (.75 + .25 * n);
+              const face = d < 30 && Math.abs(sl) > .16;            // the steep faces of a wave are hatched
+              ch = face ? (sl > 0 ? '\\' : '/') : n > .78 ? '=' : n > .6 ? '~' : n > .5 ? '-' : '_';
+              L = (.95 - .5 * clamp(d / 190)) * (.75 + .25 * n) * (face ? 1.25 : 1);
             }
           }
           L *= 1 + .5 * F;
           const warm = .35 * glow(x, y) * clamp(1 - d / 70);       // the ship's lights on the water near it
           put(k, ch, Math.min(255, mix(rr, 240, warm) * L), Math.min(255, mix(gg, 170, warm) * L), Math.min(255, mix(bb, 90, warm) * L), clamp(.5 + .45 * L), .5, WATER);
           continue;
+        }
+        // foam blown off the peaks
+        if (CREST[c] > .82 && sy - y < CH * 1.6 && hash(c, r, Math.floor(T * 6)) < .55) {
+          put(k, hash(c, r, 23) < .5 ? '.' : '`', 215, 230, 255, .75, .2, AIR); continue;
         }
         // air inside the glass: clouds near the top, a faint dot grid below, all lit by the flashes
         const ty = y - (CY - h);
