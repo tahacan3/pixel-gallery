@@ -425,7 +425,9 @@
   const FRP = new Float32Array(strands.length), FRV = new Float32Array(strands.length);   // frond push (cells) and its speed
   let hov = null;                                      // pointer over the scene (grid cells), null when away
   const RIP_LIFE = 2.4;
-  const isWater = (x, y) => { const xi = Math.floor(x); return xi >= 0 && xi < W && y > WFAR + .5 && y < shoreRow[xi]; };
+  // the trunk stands in front of the water: same test as the trunk in render()
+  const onTrunk = (xi, yi) => { const u = (xi + .5) / W, v = (yi + .5) / H; return u > trunkL(v) && v < .797 + .016 * vn(xi * .45, 7.7, 38); };
+  const isWater = (x, y) => { const xi = Math.floor(x); return xi >= 0 && xi < W && y > WFAR + .5 && y < shoreRow[xi] && !onTrunk(xi, Math.floor(y)); };
   // a ring in perspective: bright crest, dark trough just inside it
   function ring(cx, cy, r, sq, a) {
     const n = Math.ceil(r * 9) + 6;
