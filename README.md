@@ -31,6 +31,13 @@ Each scene is one HTML file that draws a tiny world in the browser, dot by dot o
       <b>Neon Jelly</b><br><sub>a jellyfish of letters, changing colour on every beat</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://tahacan3.github.io/pixel-gallery/scenes/watcher/"><img src="media/watcher.jpg" alt="The Watcher"></a><br>
+      <b>The Watcher</b><br><sub>a red eye of letters that follows your cursor; poke it</sub>
+    </td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 ## Watching

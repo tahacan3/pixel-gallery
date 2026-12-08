@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Watcher</title>
+<style>
+  html,body{margin:0;height:100%;background:#050203;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  .wrap{position:relative;line-height:0}
+  canvas{display:block;cursor:none;touch-action:none}
+  .mono{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;color:#e6c8c8;
+        text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.5}
+  .hud{position:absolute;left:2.2%;bottom:1.6%}
+  .clock{position:absolute;right:2.2%;top:1.4%}
+  .corner{position:absolute;right:2.2%;bottom:1.6%;text-align:right}
+  .topl{position:absolute;left:2.2%;top:1.4%;display:flex;align-items:center;gap:1.4em;line-height:1}
+  .vol{display:flex;align-items:center;gap:.5em;line-height:1;pointer-events:auto;opacity:.75}
+  .vol:hover{opacity:1}
+  .vol input{width:7em;margin:0;accent-color:#d04050;cursor:pointer}
+  .back{line-height:1;text-decoration:none;pointer-events:auto;opacity:.75}
+  .back:hover{opacity:1}
+  .thumb .mono{display:none}   /* gallery preview: the scene only */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div class="mono clock" id="clock"></div>
+  <div class="mono hud" id="hud"></div>
+  <div class="mono corner" id="corner"></div>
+  <div class="topl">
+    <a class="mono back" id="back" href="../../">← gallery</a>
+    <label class="mono vol" id="vol" title="Volume (music starts on the first click)">♪ <input type="range" id="volR" min="0" max="100"><span id="hint">click for sound</span></label>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ?thumb = live preview inside the gallery: no HUD, no music, an invisible hand moves the cursor
+  const THUMB = new URLSearchParams(location.search).has('thumb');
+  if (THUMB) document.body.classList.add('thumb');
+
+  // ================= frame and letter grid =================
+  const VW = 720, VH = 860, CW = 8, CH = 11, COLS = VW / CW, ROWS = Math.ceil(VH / CH);
+  const EX = 360, EY = 430;                 // centre of the eye
+  const HW = 372, HT = 150, HB = 118;       // half width, upper and lower opening
+  const IR = 150, GX = 190, GY = 70;        // iris radius, how far the iris can turn
+  const POKES = 3;                          // pokes before the eye lunges
+
+  // ================= helpers =================
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function vn(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+  }
+  const mixC = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+  function grad(stops, s) {
+    s = clamp(s) * (stops.length - 1); const k = Math.min(stops.length - 2, Math.floor(s));
+    return mixC(stops[k], stops[k + 1], s - k);
+  }
+
+  // ================= surfaces: letters and colours =================
+  // each surface has its own letters (sorted by measured ink at start-up) and a colour ramp
+  const FONT = 'ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace';
+  const KINDS = [
+    { set: ' .:-+=*', col: v => mixC([70, 34, 38], [200, 130, 130], v) },                                 // 0 skin
+    { set: ':=+*%&#@', col: v => mixC([120, 86, 86], [252, 242, 236], v) },                              // 1 white of the eye
+    { set: ' .:-=+*%#@', col: v => grad([[50, 0, 8], [160, 8, 22], [240, 34, 48], [255, 140, 140]], v) },  // 2 iris
+    { set: '-~=+*', col: v => grad([[110, 0, 12], [215, 14, 34], [255, 70, 80]], v) },                   // 3 veins
+    { set: '%&#@', col: v => mixC([230, 200, 200], [255, 248, 248], v) },                                  // 4 glint
+    { set: '-=', col: v => mixC([90, 52, 58], [240, 205, 205], v) },                                      // 5 lid line
+  ];
+  const NL = 24;                                         // brightness levels per surface
+  (function sortByInk() {
+    const m = document.createElement('canvas'); m.width = 24; m.height = 32;
+    const mc = m.getContext('2d', { willReadFrequently: true });
+    mc.font = `22px ${FONT}`; mc.textBaseline = 'top'; mc.fillStyle = '#fff';
+    const ink = {};
+    for (const ch of new Set(KINDS.map(k => k.set).join(''))) {
+      mc.clearRect(0, 0, 24, 32); mc.fillText(ch, 2, 4);
+      const d = mc.getImageData(0, 0, 24, 32).data; let s = 0;
+      for (let i = 3; i < d.length; i += 4) s += d[i];
+      ink[ch] = s;
+    }
+    for (const k of KINDS) k.set = [...k.set].sort((a, b) => ink[a] - ink[b]);
+  })();
+
+  // ================= canvases =================
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const gl = document.createElement('canvas'), gctx = gl.getContext('2d');           // the letters
+  const sm4 = document.createElement('canvas'), sctx = sm4.getContext('2d');         // quarter size, for the glow
+  const tn = document.createElement('canvas'), tctx = tn.getContext('2d');           // tinted copy for the colour split
+  const atlas = document.createElement('canvas'), actx = atlas.getContext('2d');     // every surface × level, drawn once
+  const pic = document.createElement('canvas'); pic.width = COLS; pic.height = ROWS;  // soft picture under the letters
+  const pctx = pic.getContext('2d'), picD = pctx.createImageData(COLS, ROWS);
+  const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock'), cornerEl = document.getElementById('corner');
+  const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
+  const LEVEL_RGB = KINDS.map(k => Array.from({ length: NL }, (_, l) => k.col((l + .5) / NL)));
+  const LEVEL_EMPTY = KINDS.map(k => Array.from({ length: NL }, (_, l) => k.set[Math.min(k.set.length - 1, Math.floor((l + .5) / NL * k.set.length))] === ' '));
+  let K = 1, TW = 8, TH = 11;
+  function build() {
+    const dpr = THUMB ? .75 : window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);
+    K = s * dpr;
+    cv.width = gl.width = tn.width = Math.round(VW * K); cv.height = gl.height = tn.height = Math.round(VH * K);
+    sm4.width = Math.ceil(cv.width / 4); sm4.height = Math.ceil(cv.height / 4);
+    cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
+    for (const e of topEls) e.style.fontSize = Math.max(9, VW * s * .0185) + 'px';
+    TW = Math.ceil(CW * K); TH = Math.ceil(CH * K);
+    atlas.width = TW * NL; atlas.height = TH * KINDS.length;
+    actx.font = `${(CH * K).toFixed(1)}px ${FONT}`; actx.textBaseline = 'top'; actx.textAlign = 'center';
+    KINDS.forEach((k, i) => {
+      for (let l = 0; l < NL; l++) {
+        const v = (l + .5) / NL, ch = k.set[Math.min(k.set.length - 1, Math.floor(v * k.set.length))], c = k.col(v);
+        actx.fillStyle = `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+        actx.fillText(ch, l * TW + TW / 2, i * TH + K * .5);
+      }
+    });
+  }
+  addEventListener('resize', build); build();
+
+  // ================= veins on the white, drawn once =================
+  // branching random walks from the corners and the lids toward the iris, on a 4-px map
+  const VW4 = VW / 4 | 0, VH4 = VH / 4 | 0, VEIN = new Float32Array(VW4 * VH4);
+  (function paintVeins() {
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    function walk(x, y, a, len, w) {
+      for (let s = 0; s < len; s += 3) {
+        a += (rnd() - .5) * .5;
+        x += Math.cos(a) * 3; y += Math.sin(a) * 3;
+        const v = w * (1 - s / len * .8), cx = x / 4 | 0, cy = y / 4 | 0;
+        if (cx >= 0 && cy >= 0 && cx < VW4 && cy < VH4) VEIN[cy * VW4 + cx] = Math.max(VEIN[cy * VW4 + cx], v);
+        if (rnd() < .035 && w > .45) walk(x, y, a + (rnd() < .5 ? -1 : 1) * (.5 + rnd() * .6), len * .45, w * .8);
+      }
+    }
+    for (let i = 0; i < 18; i++) {
+      const side = i % 2 ? 1 : -1, fromLid = i % 3 === 0;
+      const x0 = fromLid ? EX + side * (120 + rnd() * 160) : EX + side * (HW - 20 - rnd() * 40);
+      const y0 = fromLid ? EY + (rnd() < .5 ? -110 : 90) : EY - 20 + rnd() * 50;
+      const a = Math.atan2(EY - y0 + (rnd() - .5) * 120, EX - x0);
+      walk(x0, y0, a, 110 + rnd() * 190, .6 + rnd() * .4);
+    }
+  })();
+
+  // small eyes that open in the skin, one pair per poke
+  const SMALL = [[96, 160, 40], [626, 186, 36], [120, 704, 38], [602, 676, 42], [300, 92, 30], [440, 790, 32]];
+
+  // ================= state =================
+  const S = {
+    cx: 470, cy: 560, inside: false, lastMove: -99, seen: false,
+    gx: 0, gy: 0, open: 1, blinkAt: 2.5, blinkT: -9, blinks: 0,
+    slit: 0, pupil: 44, pain: 0, glitch: 0, flinch: 0,
+    pokes: 0, lungeT: -99, small: SMALL.map(() => 0), smallBlink: SMALL.map((_, i) => 3 + i * 1.7),
+    drips: [], zoom: 1, zx: EX, zy: EY, heart: 0, heartPhase: 0, glance: null,
+  };
+  let now = 0;
+
+  // ================= the eye, as a field over the screen =================
+  // per frame: lid shapes, gaze, pupil; per cell: which surface and how bright
+  let O = 1, OB = 1, IX = EX, IY = EY, RXI = IR, RYI = IR, PW = 44, PH = 44, VEINV = .6, CAMX = 0, CAMY = 0;
+  const closedY = dx => EY + 18 * (1 - dx * dx);
+  function lidTop(dx) { const c = closedY(dx); return c - (c - (EY - HT * Math.pow(1 - dx * dx, .95) * (1 + .1 * dx))) * O; }
+  function lidBot(dx) { const c = closedY(dx); return c + (EY + HB * Math.pow(1 - dx * dx, 1.25) * (1 - .06 * dx) - c) * OB; }
+
+  let FK = 0, FV = 0;
+  function field(wx, wy) {
+    const dx = (wx - EX) / HW;
+    if (dx > -1 && dx < 1) {
+      const top = lidTop(dx), bot = lidBot(dx);
+      if (wy > top && wy < bot) { eyeball(wx, wy, dx, top, bot); return; }
+      const above = top - wy, below = wy - bot;
+      if (above >= 0 && above < 7) { FK = 5; FV = .55 + .35 * (1 - above / 7) * (1 - dx * dx); return; }
+      if (below >= 0 && below < 5) { FK = 5; FV = .35 + .2 * (1 - dx * dx); return; }
+    }
+    if (smallEye(wx, wy)) return;
+    skin(wx, wy, dx);
+  }
+  function eyeball(wx, wy, dx, top, bot) {
+    // iris and pupil, foreshortened as the ball turns
+    const u = (wx - IX) / RXI, v = (wy - IY) / RYI, r = Math.sqrt(u * u + v * v);
+    if (r < 1) {
+      const gu = (u + .38) / .12, gv = (v + .42) / .12;
+      if (gu * gu + gv * gv < 1) { FK = 4; FV = .8 + .2 * (1 - gu * gu - gv * gv); return; }
+      const g2u = (u - .3) / .07, g2v = (v - .34) / .07;
+      if (g2u * g2u + g2v * g2v < 1) { FK = 4; FV = .5; return; }
+      const pu = (wx - IX) / PW, pv = (wy - IY) / PH, q = pu * pu + pv * pv;
+      if (q < 1) { FK = 2; FV = q > .7 ? .12 * (q - .7) / .3 : 0; return; }
+      const a = Math.atan2(v, u), pe = Math.sqrt(q);
+      const fib = .55 * vn(a * 9.5 + 40, r * 2.4, 3) + .45 * vn(a * 26 + 90, r * 7, 4);
+      let L = .28 + .55 * fib * fib + .3 * Math.exp(-(((pe - 1.25) / .3) ** 2)) + .25 * S.heart * (1 - r);
+      L *= 1 - .78 * sm(.8, 1, r);
+      L *= 1 - .65 * Math.exp(-(wy - top) / 26);                         // shadow under the upper lid
+      FK = 2; FV = clamp(L); return;
+    }
+    // the white: round shading, lid shadows, veins that turn with the ball
+    let L = .95 - .5 * dx * dx * dx * dx - .55 * Math.exp(-(wy - top) / 24) - .3 * Math.exp(-(bot - wy) / 14);
+    L -= .2 * Math.exp(-(r - 1) * 5);
+    const vx = (wx - (IX - EX) * .6) / 4 | 0, vy = (wy - (IY - EY) * .6) / 4 | 0;
+    const vv = vx >= 0 && vy >= 0 && vx < VW4 && vy < VH4 ? VEIN[vy * VW4 + vx] * VEINV : 0;
+    if (vv > .38) { FK = 3; FV = clamp(vv * (.5 + .5 * L)); return; }
+    FK = 1; FV = clamp(L + .04 * (hash(wx | 0, wy | 0, 5) - .5));
+  }
+  function smallEye(wx, wy) {
+    for (let i = 0; i < SMALL.length; i++) {
+      const o = S.small[i]; if (o < .03) continue;
+      const [x, y, w] = SMALL[i], dx = (wx - x) / w;
+      if (dx <= -1 || dx >= 1) continue;
+      const h = w * .42 * o * (1 - dx * dx), dy = wy - y;
+      if (dy < -h - 5 || dy > h + 4) continue;
+      if (dy < -h || dy > h) { FK = 5; FV = .5; return true; }
+      const ix = x + clamp((S.cx - x) * .06, -w * .45, w * .45), iy = y + clamp((S.cy - y) * .03, -w * .12, w * .12);
+      const d = Math.hypot(wx - ix, wy - iy) / (w * .42);
+      if (d < .38) { FK = 2; FV = 0; return true; }
+      if (d < 1) { FK = 2; FV = .4 + .4 * (1 - d); return true; }
+      FK = 1; FV = .7 - .4 * Math.abs(dx); return true;
+    }
+    return false;
+  }
+  function skin(wx, wy, dx) {
+    // dark skin: folds that follow the lids, pores, a faint red flicker
+    const adx = clamp(dx, -.999, .999), top = EY - HT * (1 - adx * adx), bot = EY + HB * (1 - adx * adx);
+    let L = .2 + .12 * vn(wx / 34, wy / 22, 1) - .08 * sm(300, 520, Math.hypot(wx - EX, (wy - EY) * 1.3));
+    for (let k = 1; k <= 3; k++) {
+      const d1 = wy - (top - 34 * k - 8 * k * k), d2 = wy - (bot + 26 * k);
+      L += .14 / k * Math.exp(-d1 * d1 / 30) + .1 / k * Math.exp(-d2 * d2 / 26);
+    }
+    const p = hash(wx / 8 | 0, wy / 11 | 0, 9);
+    if (p < .012 + .02 * S.pain) { FK = 3; FV = .3 + .4 * vn(p * 99, now * 2, 2); return; }
+    FK = 0; FV = clamp(L);
+  }
+
+  // ================= interaction =================
+  function toScene(e) {
+    const b = cv.getBoundingClientRect();
+    return [(e.clientX - b.left) / b.width * VW, (e.clientY - b.top) / b.height * VH];
+  }
+  function toWorld(x, y) { return [(x - VW / 2) / S.zoom + S.zx, (y - VH / 2) / S.zoom + S.zy]; }
+  function wake() { if (now - S.lastMove > 8) { S.glitch = Math.max(S.glitch, .35); S.open = Math.max(S.open, .9); } }
+  function moveTo(x, y) { wake(); S.cx = x; S.cy = y; S.lastMove = now; S.seen = true; }
+  function blink() { if (now - S.blinkT > .4) { S.blinkT = now; S.blinks++; } }
+  function drip(n) {
+    for (let i = 0; i < n; i++) {
+      const x = EX + (Math.random() - .5) * 2 * HW * .55;
+      S.drips.push({ x, t0: now + i * .25, v: 50 + Math.random() * 90, max: 120 + Math.random() * 300 });
+    }
+    if (S.drips.length > 14) S.drips.splice(0, S.drips.length - 14);
+  }
+  function click(x, y) {
+    if (now - S.lungeT < 4.6) return;
+    MUSIC.start();
+    const [wx, wy] = toWorld(x, y), u = (wx - IX) / RXI, v = (wy - IY) / RYI;
+    const dx = (wx - EX) / HW, inEye = dx > -1 && dx < 1 && wy > lidTop(dx) && wy < lidBot(dx);
+    if (inEye && u * u + v * v < 1) {                     // poked in the iris
+      S.pokes++; S.pain = Math.min(1, S.pain + .35); S.glitch = 1; S.flinch = 1;
+      drip(1 + (Math.random() < .6)); MUSIC.poke(S.pokes);
+      if (S.pokes >= POKES) { S.lungeT = now; MUSIC.lunge(); }
+    } else if (inEye) {                                   // touched the white: a startled blink
+      blink(); S.pain = Math.min(1, S.pain + .1); S.glitch = Math.max(S.glitch, .3);
+      if (Math.random() < .4) drip(1);
+      MUSIC.flick();
+    } else {                                              // clicked the skin: the eye darts there
+      S.glance = { x: wx, y: wy, t: now }; S.glitch = Math.max(S.glitch, .2); MUSIC.flick();
+    }
+  }
+  if (!THUMB) {
+    cv.addEventListener('pointermove', e => { const [x, y] = toScene(e); moveTo(x, y); S.inside = true; });
+    cv.addEventListener('pointerleave', () => { S.inside = false; });
+    cv.addEventListener('pointerdown', e => { const [x, y] = toScene(e); moveTo(x, y); S.inside = e.pointerType === 'mouse'; click(x, y); });
+  }
+  // the gallery preview: an invisible hand wanders, then pokes three times; a 16 s loop
+  function autopilot(t) {
+    const c = t % 16, cyc = Math.floor(t / 16);
+    let x = 360 + 250 * Math.sin(t * .7) + 60 * Math.sin(t * 1.9), y = 470 + 200 * Math.sin(t * .53 + 1);
+    for (const p of [5, 8, 10.5]) if (c > p - .9 && c < p + .1) { const k = sm(p - .9, p - .2, c); x = mix(x, IX + 10, k); y = mix(y, IY + 14, k); }
+    S.cx = x; S.cy = y; S.lastMove = t; S.inside = true;
+    for (const p of [5, 8, 10.5]) {
+      const key = cyc * 10 + p;
+      if (c >= p && S.autoDone !== key && c < p + .2) { S.autoDone = key; click(S.cx, S.cy); }
+    }
+  }
+
+  // ================= one frame =================
+  const KIND = new Uint8Array(COLS * ROWS), LEV = new Uint8Array(COLS * ROWS), SHIFT = new Int16Array(ROWS);
+  const counts = { glyphs: 0 };
+  function update(t, dt) {
+    now = t;
+    if (THUMB) autopilot(t);
+    const L = t - S.lungeT, lunging = L < 4.6;
+    // heart: faster with pain and during the lunge
+    const bpm = 58 + 70 * S.pain + (lunging && L < 3 ? 60 : 0);
+    S.heartPhase += dt * bpm / 60;
+    const ph = S.heartPhase % 1; S.heart = Math.exp(-ph * 9) + .6 * Math.exp(-Math.abs(ph - .22) * 14);
+    MUSIC.setTension(clamp(S.pain * .8 + (lunging && L < 3 ? .6 : 0)));
+    // where the eye looks
+    let tx = S.cx, ty = S.cy;
+    const idle = t - S.lastMove;
+    if (S.glance && t - S.glance.t < .9) { tx = S.glance.x; ty = S.glance.y; }
+    else if (!S.seen || idle > 5) { const k = Math.floor(t / 1.3); tx = EX + (hash(k, 1, 7) - .5) * 900; ty = EY + (hash(k, 2, 7) - .5) * 500; }
+    const [wtx, wty] = toWorld(tx, ty);
+    let gxT = GX * Math.tanh((wtx - EX) / 260), gyT = GY * Math.tanh((wty - EY) / 220);
+    if (lunging && L < 2.6) { gxT *= .15; gyT *= .15; }
+    const rate = Math.hypot(gxT - S.gx, gyT - S.gy) > 12 ? 20 : 6;          // quick saccades, slow drift
+    S.gx += (gxT - S.gx) * (1 - Math.exp(-dt * rate)); S.gy += (gyT - S.gy) * (1 - Math.exp(-dt * rate));
+    const jit = .8 * (vn(t * 3, 0, 11) - .5);                                // tremor
+    IX = EX + S.gx + jit * 3; IY = EY + S.gy + jit * 2;
+    RXI = IR * (1 - .25 * (S.gx / GX) ** 2); RYI = IR * (1 - .2 * (S.gy / GY) ** 2);
+    // lids: blinks, flinch, drowsiness
+    if (t > S.blinkAt) { blink(); S.blinkAt = t + 2.2 + Math.random() * 3.5; if (Math.random() < .25) S.blinkAt = t + .35; }
+    const b = t - S.blinkT, blinkO = b < .12 ? 1 - b / .12 : b < .34 ? (b - .12) / .22 : 1;
+    S.flinch = Math.max(0, S.flinch - dt * 1.6);
+    const drowsy = THUMB || !S.seen ? 0 : sm(9, 16, idle);
+    let open = Math.min(blinkO, 1 - .55 * S.flinch, 1 - .6 * drowsy);
+    // pupil: a slit when the cursor is near or the eye is hurt, round otherwise
+    const near = Math.hypot(S.cx - (VW / 2 + (IX - S.zx) * S.zoom), S.cy - (VH / 2 + (IY - S.zy) * S.zoom));
+    let slitT = Math.max(sm(300, 90, near), S.pain * .9), pupT = 46 - 8 * S.pain;
+    // the lunge: gulp the cursor, dilate, leap at the screen, narrow to a slit, cut to black, wake again
+    let zoom = 1, zx = EX, zy = EY, cut = 0;
+    if (lunging) {
+      if (L < .8) { slitT = 0; pupT = mix(46, 120, sm(0, .8, L)); S.glitch = Math.max(S.glitch, .3 * L); }
+      else if (L < 2.6) {
+        const z = sm(.8, 1.3, L); zoom = 1 + 1.15 * z * z; zx = mix(EX, IX, z); zy = mix(EY, IY, z);
+        slitT = sm(1.3, 1.45, L); pupT = mix(120, 60, slitT);
+        if (L < 1.4) S.glitch = 1;
+        open = Math.max(open, 1);
+      } else if (L < 2.9) { cut = 1; S.glitch = .8; }
+      else {
+        open = Math.min(open, sm(3.2, 4.4, L));
+        if (S.pokes) { S.pokes = 0; S.pain = .3; S.drips.length = 0; }
+      }
+    }
+    S.open += (open - S.open) * (1 - Math.exp(-dt * (open < S.open ? 30 : 14)));
+    O = clamp(S.open); OB = Math.pow(O, .4);
+    S.slit += (slitT - S.slit) * (1 - Math.exp(-dt * 8));
+    S.pupil += (pupT - S.pupil) * (1 - Math.exp(-dt * 6));
+    PW = mix(S.pupil, 11, S.slit) * (RXI / IR); PH = mix(S.pupil, 128, S.slit) * (RYI / IR);
+    S.pain = Math.max(0, S.pain - dt * .025);
+    VEINV = .5 + .45 * S.pain;
+    S.glitch = Math.max(0, S.glitch - dt * 1.4);
+    // small eyes: two per poke, all of them during the lunge; each blinks on its own
+    const want = lunging && L < 2.9 ? SMALL.length : Math.min(SMALL.length, S.pokes * 2);
+    for (let i = 0; i < SMALL.length; i++) {
+      let o = i < want ? 1 : 0;
+      if (t > S.smallBlink[i]) S.smallBlink[i] = t + 2 + Math.random() * 4;
+      const sb = S.smallBlink[i] - t; if (sb < .25 && o) o = Math.abs(sb - .125) / .125;
+      S.small[i] += (o - S.small[i]) * (1 - Math.exp(-dt * 6));
+    }
+    // camera, with a shake while it leaps
+    S.zoom = zoom; S.zx = zx; S.zy = zy;
+    const shake = lunging && L > .8 && L < 2.6 ? (L < 1.4 ? 9 : 2.5) : S.glitch * 2;
+    CAMX = (hash(t * 60 | 0, 1, 3) - .5) * shake; CAMY = (hash(t * 60 | 0, 2, 3) - .5) * shake;
+    return { L, lunging, cut };
+  }
+
+  function render(t, dt) {
+    const st = update(t, dt);
+    const g = S.glitch, seed = (t * 15) | 0;
+    for (let r = 0; r < ROWS; r++) {                                          // glitch: bands of rows slide sideways
+      const band = r / 3 | 0;
+      SHIFT[r] = hash(band, seed, 21) < g * .35 ? Math.round((hash(band, seed, 22) - .5) * 34 * g) : 0;
+    }
+    // sample the field once per cell
+    const iz = 1 / S.zoom;
+    for (let r = 0; r < ROWS; r++) {
+      const wy = (r * CH + CH / 2 + CAMY - VH / 2) * iz + S.zy;
+      for (let c = 0; c < COLS; c++) {
+        const k = r * COLS + c;
+        if (st.cut) { KIND[k] = 0; LEV[k] = 0; continue; }
+        const wx = ((c + SHIFT[r]) * CW + CW / 2 + CAMX - VW / 2) * iz + S.zx;
+        field(wx, wy);
+        let lv = Math.min(NL - 1, FV * NL | 0);
+        if (g > .05 && hash(k, seed, 23) < g * .12) lv = hash(k, seed, 24) * NL | 0;   // scrambled letters
+        KIND[k] = FK; LEV[k] = lv;
+      }
+    }
+    // soft picture under the letters
+    const pd = picD.data;
+    for (let k = 0, j = 0; k < KIND.length; k++, j += 4) {
+      const c = LEVEL_RGB[KIND[k]][LEV[k]], a = (LEV[k] + .5) / NL;
+      pd[j] = c[0] * a; pd[j + 1] = c[1] * a; pd[j + 2] = c[2] * a; pd[j + 3] = 255;
+    }
+    pctx.putImageData(picD, 0, 0);
+    // letters from the atlas
+    gctx.clearRect(0, 0, gl.width, gl.height);
+    let n = 0;
+    const sx = CW * K, sy = CH * K;
+    for (let k = 0; k < KIND.length; k++) {
+      const kd = KIND[k], lv = LEV[k];
+      if (LEVEL_EMPTY[kd][lv]) continue;
+      gctx.drawImage(atlas, lv * TW, kd * TH, TW, TH, (k % COLS) * sx, (k / COLS | 0) * sy, TW, TH);
+      n++;
+    }
+    counts.glyphs = n;
+    // compose: black, soft picture, glow, letters, colour split, blood, cursor
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+    ctx.fillStyle = '#050203'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = .32; ctx.drawImage(pic, 0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = 'lighter';
+    sctx.clearRect(0, 0, sm4.width, sm4.height); sctx.filter = `blur(${1.6 * K}px)`; sctx.drawImage(gl, 0, 0, sm4.width, sm4.height); sctx.filter = 'none';
+    ctx.globalAlpha = .55; ctx.drawImage(sm4, 0, 0, cv.width, cv.height);
+    ctx.globalAlpha = 1; ctx.drawImage(gl, 0, 0);
+    if (g > .15) {
+      const off = g * 7 * K;
+      for (const [col, d] of [['#00e0ff', -off], ['#ff2030', off]]) {
+        tctx.globalCompositeOperation = 'copy'; tctx.drawImage(gl, 0, 0);
+        tctx.globalCompositeOperation = 'source-in'; tctx.fillStyle = col; tctx.fillRect(0, 0, tn.width, tn.height);
+        ctx.globalAlpha = g * .45; ctx.drawImage(tn, d, 0);
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    if (!st.cut) drawDrips(t);
+    drawCursor(st);
+    return t;
+  }
+
+  const toScreen = (wx, wy) => [((wx - S.zx) * S.zoom + VW / 2 - CAMX) * K, ((wy - S.zy) * S.zoom + VH / 2 - CAMY) * K];
+  function drawDrips(t) {
+    // thin blood lines from the lower lid; finer than a letter cell, so drawn as lines
+    for (const d of S.drips) {
+      const age = t - d.t0; if (age < 0) continue;
+      const dx = (d.x - EX) / HW, y0 = lidBot(dx) - 2;
+      const len = Math.min(d.max, d.v * Math.pow(age, 1.15)), a = 1 - sm(7, 10, age);
+      if (a <= 0) continue;
+      const [x, ya] = toScreen(d.x, y0), [, yb] = toScreen(d.x, y0 + len);
+      const w = Math.max(1, 2.2 * K * S.zoom);
+      ctx.fillStyle = `rgba(190,8,22,${(.85 * a).toFixed(2)})`; ctx.fillRect(x - w / 2, ya, w, yb - ya);
+      ctx.fillStyle = `rgba(255,40,55,${a.toFixed(2)})`; ctx.fillRect(x - w * .8, yb - w * 1.6, w * 1.6, w * 2.2);
+    }
+    S.drips = S.drips.filter(d => t - d.t0 < 10);
+  }
+  function drawCursor(st) {
+    if (!S.inside) return;
+    let x = S.cx, y = S.cy, s = 1;
+    if (st.lunging) {
+      if (st.L < .8) {                                                      // dragged into the pupil
+        const k = sm(0, .75, st.L) ** 2, [px, py] = toScreen(IX, IY);
+        x = mix(x, px / K, k); y = mix(y, py / K, k); s = 1 - k;
+        x += (hash(st.L * 60 | 0, 3, 3) - .5) * 4 * k;
+      } else if (st.L < 4.4) return;
+    }
+    if (s < .05) return;
+    ctx.save(); ctx.translate(x * K, y * K); ctx.scale(K * s, K * s);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 19); ctx.lineTo(4.6, 14.6); ctx.lineTo(8, 22); ctx.lineTo(11, 20.6);
+    ctx.lineTo(7.8, 13.4); ctx.lineTo(13.6, 13.4); ctx.closePath();
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1.4; ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ================= music =================
+  // generated in code with Web Audio: a low drone in D minor, a heartbeat that races with the eye's pain,
+  // a dissonant stab on every poke and a rising swell that ends in a hit when the eye lunges
+  const MUSIC = (() => {
+    const hz = m => 440 * 2 ** ((m - 69) / 12);
+    let ac = null, master, bus, verb, vol = .6, tension = 0, nextBeat = 0, nextNote = 0, droneF;
+    const gainFor = v => v * v * .9;
+    function impulse(sec) {
+      const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 3; }
+      return b;
+    }
+    function voice(type, f, t, dur, peak, att, rel, cutoff, dest, bend = 0) {
+      const o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = type; o.frequency.setValueAtTime(f, t); if (bend) o.frequency.exponentialRampToValueAtTime(f * bend, t + dur + att);
+      lp.type = 'lowpass'; lp.frequency.value = cutoff;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + att);
+      g.gain.setTargetAtTime(0, t + att + dur, rel / 4);
+      o.connect(lp).connect(g).connect(dest); o.start(t); o.stop(t + att + dur + rel + .1);
+    }
+    function noise(t, dur, peak, f, q) {
+      const n = Math.floor(ac.sampleRate * dur), b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2;
+      const s = ac.createBufferSource(), bp = ac.createBiquadFilter(), g = ac.createGain();
+      s.buffer = b; bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q; g.gain.value = peak;
+      s.connect(bp).connect(g).connect(bus); s.start(t);
+    }
+    function schedule() {
+      const t0 = ac.currentTime;
+      while (nextBeat < t0 + .3) {                                            // lub-dub
+        voice('sine', 62, nextBeat, .04, .5, .005, .35, 240, bus, .55);
+        voice('sine', 55, nextBeat + .2, .03, .32, .005, .3, 220, bus, .55);
+        nextBeat += 60 / (58 + 80 * tension);
+      }
+      while (nextNote < t0 + .5) {                                            // sparse, high, uneasy notes
+        const pool = [74, 77, 81, 80, 86];
+        const m = pool[Math.random() * (tension > .5 ? 5 : 4) | 0];
+        voice('sine', hz(m), nextNote, .4, .025 + .02 * tension, .6, 2.5, 5000, bus);
+        nextNote += 2.5 + Math.random() * 3;
+      }
+      droneF.frequency.setTargetAtTime(220 + 700 * tension, t0, .5);
+    }
+    function start() {
+      if (THUMB) return;
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      ac = new AudioContext();
+      master = ac.createGain(); master.gain.value = gainFor(vol);
+      const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+      verb = ac.createConvolver(); verb.buffer = impulse(4.5);
+      const wet = ac.createGain(); wet.gain.value = .55; verb.connect(wet).connect(master);
+      bus = ac.createGain(); bus.connect(master); bus.connect(verb);
+      droneF = ac.createBiquadFilter(); droneF.type = 'lowpass'; droneF.frequency.value = 260; droneF.Q.value = 2;
+      const dg = ac.createGain(); dg.gain.value = .05; droneF.connect(dg).connect(bus);
+      for (const [m, d] of [[38, -7], [38, 7], [45, 3], [50, -4]]) {          // D, D, A, D: an open, cold fifth
+        const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz(m); o.detune.value = d;
+        o.connect(droneF); o.start();
+      }
+      const lfo = ac.createOscillator(), lg = ac.createGain(); lfo.frequency.value = .08; lg.gain.value = .025;
+      lfo.connect(lg).connect(dg.gain); lfo.start();
+      nextBeat = nextNote = ac.currentTime + .2;
+      setInterval(schedule, 100); schedule();
+    }
+    function poke(n) {
+      if (!ac) return; const t = ac.currentTime;
+      noise(t, .35, .6, 1800, 1.2);
+      voice('sawtooth', hz(38 - n), t, .05, .25, .005, .8, 900, bus, .5);
+      for (const m of [62, 63, 68]) voice('square', hz(m + n), t, .12, .03, .005, .9, 2400, bus);   // a minor-second cluster
+    }
+    function flick() { if (ac) noise(ac.currentTime, .12, .25, 3500, 2); }
+    function lunge() {
+      if (!ac) return; const t = ac.currentTime;
+      voice('sawtooth', hz(38), t, .75, .12, .7, .1, 3000, bus, 4);          // rising swell while the cursor is swallowed
+      noise(t + .8, .9, 1.2, 300, .7);                                       // the hit
+      voice('sine', 45, t + .8, .3, .9, .005, 1.6, 400, bus, .4);
+      for (const m of [50, 51, 57, 58]) voice('sawtooth', hz(m), t + .8, 1.4, .04, .01, 1.2, 1800, bus);
+    }
+    function setVol(v) { vol = v; if (ac) master.gain.setTargetAtTime(gainFor(v), ac.currentTime, .05); }
+    function setTension(x) { tension = x; }
+    return { start, setVol, setTension, poke, flick, lunge, get ctx() { return ac; } };
+  })();
+  window.__music = MUSIC;
+  const volR = document.getElementById('volR');
+  volR.value = localStorage.getItem('wt-vol') ?? 60;
+  MUSIC.setVol(volR.value / 100);
+  volR.addEventListener('input', () => { MUSIC.setVol(volR.value / 100); localStorage.setItem('wt-vol', volR.value); MUSIC.start(); });
+  if (!THUMB) { addEventListener('pointerdown', MUSIC.start); addEventListener('keydown', MUSIC.start); }
+  const hintEl = document.getElementById('hint');
+  const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
+
+  // ================= loop =================
+  let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
+  let fpsN = 0, fpsT = performance.now(), fps = 0;
+  window.__seek = (s, p = false) => { tsim = s; paused = p; };
+  window.__eye = S;
+  function frame(nowMs) {
+    if (window.__hold) { last = nowMs; requestAnimationFrame(frame); return; }
+    acc += nowMs - last; last = nowMs;
+    if (acc >= (THUMB ? 48 : 30)) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      const t = render(tsim, paused ? 0 : dt);
+      fpsN++;
+      if (nowMs - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (nowMs - fpsT)); fpsN = 0; fpsT = nowMs; }
+      hudT += dt;
+      if (hudT > .2) {
+        hudT = 0;
+        const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+        const eyes = 1 + S.small.filter(o => o > .5).length;
+        hudEl.textContent = pad(`blinks ${S.blinks}`, 11) + pad(`pokes ${S.pokes}/${POKES}`, 11) + pad(`eyes ${eyes}`, 9) + `glyphs ${counts.glyphs.toLocaleString('en')}\nmove the cursor · click the eye`;
+        clockEl.textContent = '● t ' + t.toFixed(2).padStart(5, '0') + 's';
+        cornerEl.textContent = `${fps} fps\n@tahacan3`;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
