@@ -22,9 +22,9 @@
   .card:focus-visible{outline:none}
   /* the scene runs live at its own size (SCENES[].size) and is scaled down to fit the card */
   .frame iframe{position:absolute;left:0;top:0;border:0;pointer-events:none;
-                transform-origin:0 0;transform:scale(var(--s,.6));opacity:0;transition:opacity .6s}
-  /* previews load one by one but appear together */
-  .ready .frame iframe{opacity:1}
+                transform-origin:0 0;transform:scale(var(--s,.6));opacity:0;transition:opacity .35s}
+  /* each preview fades in as soon as its scene is up */
+  .frame.ready iframe{opacity:1}
   .caption{display:flex;justify-content:space-between;gap:12px;margin-top:12px}
   .caption .n{color:var(--dim)}
   .note{color:var(--dim);margin:2px 0 0}
@@ -83,16 +83,17 @@
   });
   document.querySelectorAll('.frame iframe').forEach(f => io.observe(f));
 
-  // previews start one at a time, nearest first: each scene builds its picture on start-up, and starting them all at once froze the page
+  // previews start two at a time, nearest first: each scene builds its picture on start-up, and starting them all at once froze the page
   const queue = [...document.querySelectorAll('.frame iframe')];
   function next() {
-    const f = queue.shift(); if (!f) return reveal();
-    f.addEventListener('load', () => { try { f.contentWindow.__hold = !!f.out; } catch (_) {} setTimeout(next, 120); }, { once: true });
+    const f = queue.shift(); if (!f) return;
+    f.addEventListener('load', () => {
+      try { f.contentWindow.__hold = !!f.out; } catch (_) {}
+      f.parentNode.classList.add('ready'); setTimeout(next, 0);
+    }, { once: true });
     f.src = f.dataset.src;
   }
-  function reveal() { document.body.classList.add('ready'); }
-  setTimeout(reveal, 4000);                           // never keep the cards blank if one scene is slow
-  requestAnimationFrame(() => setTimeout(next, 0));   // after the page itself has been drawn
+  setTimeout(() => { next(); next(); }, 0);   // after the page itself has been drawn
 </script>
 </body>
 </html>
