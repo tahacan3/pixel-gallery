@@ -752,11 +752,114 @@
   const BIL = new Float32Array(BILLOWS.length * 3);
   const BX0 = Math.floor(gp(200)), BX1 = W - 1, BY0 = Math.floor(gp(550)), BY1 = Math.ceil(gp(835));
 
+  // ================= touch: splash the water, shake the tree, a bird (or a shooting star) across the sky =================
+  // additive only: with nothing touched the scene is drawn exactly as before; ages run on the scene's own time
+  const TOUCH = [];                                                                // live events: k 0 splash, 1 shake, 2 sky
+  let touchId = 0;
+  function touch(ev) {
+    const r = cv.getBoundingClientRect();
+    const x = Math.floor((ev.clientX - r.left) / r.width * W), y = Math.floor((ev.clientY - r.top) / r.height * H);
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const i = y * W + x, K = kind[i], P = phase(tsim), id = ++touchId;
+    if (TOUCH.length > 24) TOUCH.shift();
+    if (K === 7) TOUCH.push({ k: 0, t0: tsim, x, y, id, life: 2, ice: iceA[i] > .5 });
+    else if (K === 8 || K === 12) {                                                // the big tree: shake it, a few drops fall from the lobes nearby
+      const cx = (x + .5) * PX, cy = (y + .5) * PX, snow = P.spring < .5;
+      let near = CROWN.filter(L => Math.hypot(L[0] - cx, L[1] - cy) < 110);
+      if (!near.length) near = CROWN.filter(L => L[1] > 600);
+      const drops = [];
+      for (let j = 0; j < (snow ? 22 : 24); j++) {
+        const L = near[Math.floor(hash(id, j, 511) * near.length)], h = hash(id, j, 512), z = hash(id, j, 513);
+        const x0 = gp(L[0] + (h - .5) * L[2] * 1.2), y0 = gp(L[1] + (z - .3) * L[3] * .8);
+        drops.push([x0, y0, gp(curve(GROUND, x0 * PX)) + 2 + 8 * hash(id, j, 514), .45 * hash(id, j, 515), h, z]);   // x, y, ground, delay, two randoms
+      }
+      TOUCH.push({ k: 1, t0: tsim, id, life: 5, snow, drops });
+    } else if (K === 0 && skyMask[i]) {
+      const star = P.night > .5, dir = star ? (x > W * .35 ? -1 : 1) : (x < W / 2 ? 1 : -1);   // a bird comes in from the nearer side
+      TOUCH.push({ k: 2, t0: tsim, x, y, id, star, dir, life: star ? .9 : (W + 16) / 50 });
+    }
+  }
+  if (!THUMB) cv.addEventListener('pointerdown', touch);
+  function shakeAt(T) {                                                            // the crown's extra sway: a quick wobble that dies away
+    let s = 0;
+    for (const e of TOUCH) if (e.k === 1) { const a = T - e.t0; if (a > 0 && a < 1.6) s += 1.4 * Math.exp(-a * 2.6) * Math.sin(a * 21); }
+    return s;
+  }
+  function ring(cx, cy, rx, ry, r, g, b, al, dot) {                                // an ellipse of dots, on open water only
+    const steps = Math.ceil(rx * 5) + 6;
+    let last = -1;
+    for (let s = 0; s < steps; s++) {
+      const th = s / steps * 6.2832, x = Math.floor(cx + .5 + rx * Math.cos(th)), y = Math.floor(cy + .5 + ry * Math.sin(th));
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const j = y * W + x;
+      if (j === last || kind[j] !== 7 || iceA[j] > .5) continue;
+      last = j; dot(x, y, r, g, b, al);
+    }
+  }
+  function splash(e, a, dot) {
+    if (!e.ice) for (let n = 0; n < 2; n++) {                                      // two rings spread out, flattened by the view
+      const q = (a - n * .3) / 1.6;
+      if (q <= 0 || q >= 1) continue;
+      const rx = 1.5 + 21 * Math.sqrt(q), ry = rx * .3, al = (n ? .55 : .85) * (1 - q);
+      ring(e.x, e.y, rx, ry, 248, 252, 255, al, dot);                              // the bright crest
+      ring(e.x, e.y, rx * .82, ry * .82, 48, 76, 126, al * .6, dot);               // a darker trough just inside it
+    }
+    for (let j = 0, D = e.ice ? 8 : 14; j < D; j++) {                              // droplets (on ice: chips) thrown up, falling back
+      const vx = (hash(e.id, j, 501) - .5) * (e.ice ? 22 : 26), vy = -(e.ice ? 10 + 12 * hash(e.id, j, 502) : 18 + 24 * hash(e.id, j, 502));
+      const dy = vy * a + 40 * a * a;
+      if (dy > 0) continue;
+      e.ice ? dot(e.x + .5 + vx * a, e.y + .5 + dy, 246, 248, 255, .9) : dot(e.x + .5 + vx * a, e.y + .5 + dy, 228, 240, 255, .85);
+    }
+  }
+  function shed(e, a, dot) {                                                       // snow (winter) or petals (spring) shaken loose
+    for (const [x0, y0, gy, d, h, z] of e.drops) {
+      const b = a - d;
+      if (b <= 0) continue;
+      let x, y, tl, fade = 1;
+      if (e.snow && z > .35) { y = y0 + 22 * b * b; tl = Math.sqrt(Math.max(0, gy - y0) / 22); x = x0 + 1.5 * Math.sin(b * 3 + h * 6); }   // clumps drop
+      else if (e.snow) { y = y0 + 12 * b; tl = 9; x = x0 + 5 * b * (h - .3) + 2 * Math.sin(b * 4 + h * 6); fade = 1 - sm(.6, 1.4, b); }   // fine powder drifts and melts away
+      else { const v = 16 + 10 * z; y = y0 + v * b; tl = (gy - y0) / v; x = x0 + (3 + 6 * h) * b + 2.5 * Math.sin(b * 4.5 + h * 6); fade = 1 - sm(3, 4, b); }   // petals flutter
+      if (b > tl) { y = gy; fade *= 1 - sm(tl, tl + .7, b); }                    // lying on the meadow a moment
+      if (fade <= 0) continue;
+      if (e.snow) {
+        dot(x, y, 248, 250, 255, (z > .35 ? .95 : .6) * fade);
+        if (z > .35) dot(x, y + 1, 150, 160, 210, .7 * fade);                     // a clump: shaded underneath, so it shows against white
+        if (z > .7 && b < tl) { dot(x + 1, y, 236, 240, 255, .8 * fade); dot(x + 1, y + 1, 150, 160, 210, .55 * fade); }
+      }
+      else { dot(x, y, 252, 196, 214, fade); if (Math.sin(b * 20 + h * 6) > -.3) dot(x + 1, y, 238, 160, 190, fade * .8); }
+    }
+  }
+  function touches(T, night, put) {
+    const nr = 1 - .5 * night, ng = 1 - .42 * night, nb = 1 - .25 * night;        // drops and birds dim with the night
+    const dot = (x, y, r, g, b, a) => put(x, y, r * nr, g * ng, b * nb, a);
+    for (let n = TOUCH.length - 1; n >= 0; n--) {
+      const e = TOUCH[n], a = T - e.t0;
+      if (a < -.5 || a > e.life) { TOUCH.splice(n, 1); continue; }               // (also dropped after a seek back)
+      if (a < 0) continue;
+      if (e.k === 0) splash(e, a, dot);
+      else if (e.k === 1) shed(e, a, dot);
+      else if (e.star) {                                                           // a shooting star from the clicked spot, like the meteor
+        const q = a / e.life, hx = e.x + e.dir * 40 * q, hy = e.y + 22 * q, br = Math.pow(Math.sin(Math.PI * q), .5);
+        for (let k = 0; k < 16; k++) {
+          const x = Math.round(hx - e.dir * k * 2.1), y = Math.round(hy - k * .9);
+          if (x < 0 || y < 0 || x >= W || y >= H || !skyMask[y * W + x] || kind[y * W + x]) continue;
+          put(x, y, 255, 255, 255, (1 - k / 16) * br);
+          if (!k) glow(x, y, .6 * br);
+        }
+      } else {                                                                     // a bird crosses at the clicked height
+        const x = (e.dir > 0 ? -8 : W + 8) + e.dir * 50 * a, y = e.y + 3 * Math.sin(a * 1.4) - 1.5 * a;
+        const up = Math.sin(T * 9 + e.id) > 0;
+        for (const [dx, dy] of up ? [[-2, -1], [-1, 0], [0, 0], [1, 0], [2, -1]] : [[-2, 0], [-1, -1], [0, 0], [1, -1], [2, 0]]) dot(x + dx, y + dy, 60, 66, 92, 1);
+      }
+    }
+  }
+
   function render(T, P) {
     const { t, spring, night, winter } = P, day = 1 - night;
     if (spring > 0 && springRows < H) paintSpring(H);
     const MX = gp(MOON[0]), MY = gp(MOON[1]), MR = gp(MOON[2]);
     const wd = wind(T) * mix(.55, 1, spring);                                     // snow-laden branches sway less
+    const wdC = TOUCH.length ? wd + shakeAt(T) : wd;                              // the big crown, shaken by a click
     const drift = Math.sin(T * .5);
     for (let k = 0; k < BILLOWS.length; k++) {                                     // the billows churn slowly
       const [cx, cy, rr] = BILLOWS[k], ph = k * 1.7;
@@ -769,7 +872,7 @@
         let si = i;
         const am = swayAmp[i];
         if (am) {
-          const sh = Math.round(wd * am);
+          const sh = Math.round((swayCls[i] === 1 ? wdC : wd) * am);
           if (sh && x - sh >= 0 && x - sh < W && FOL[swayCls[i]](kind[i - sh])) si = i - sh;
         }
         const K = kind[si], s3 = si * 3;
@@ -890,6 +993,7 @@
     birds(T, t, spring * (1 - night), put);
     afloat(T, t, spring * (1 - night), put);
     butterfly(t, spring * (1 - night), put);
+    if (TOUCH.length) touches(T, night, put);
     counts.spray = spray(T, put);
     const fl = snowflakes(T, P.snow, put), pe = petals(T, t, P.petals, put), ff = fireflies(T, P.flies, put, glow);
     counts.third = P.snow > .5 ? `snowflakes ${fl}` : P.spring > .5 && night < .5 ? `petals ${pe}` : P.flies > .5 ? `fireflies ${ff}` : 'stars 130';
@@ -1050,7 +1154,7 @@
       if (hudT > .2) {
         hudT = 0;
         const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
-        hudEl.textContent = pad(P.name, 14) + pad(`spray ${counts.spray}`, 11) + counts.third;
+        hudEl.textContent = 'click the water, the tree, the sky\n' + pad(P.name, 14) + pad(`spray ${counts.spray}`, 11) + counts.third;
         clockEl.textContent = '● t ' + P.t.toFixed(2).padStart(5, '0') + 's';
         cornerEl.textContent = `${fps} fps\n@tahacan3`;
       }

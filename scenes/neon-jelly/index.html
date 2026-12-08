@@ -105,6 +105,40 @@
   }
   addEventListener('resize', build); build();
 
+  // ================= touch: tentacles part around the pointer, small jellies shy away, a click sends a pulse =================
+  // pointer in scene px; `near` eases to 1 while it moves over the scene and back to 0 when it leaves or rests
+  const PTR = { x: 0, y: 0, sx: 0, sy: 0, on: false, idle: 9, near: 0 };
+  const shy = SMALLS.map(() => [0, 0]);                  // offsets of the small jellies, eased back to 0
+  let kickT = -99, kicks = 0;                            // last click (scene time) and how many so far
+  const rings = [];                                      // spark rings from clicks: [x, y, start, click no.]
+  if (!THUMB) {
+    cv.style.touchAction = 'none';
+    const at = e => {
+      const r = cv.getBoundingClientRect();
+      PTR.x = (e.clientX - r.left) * VW / r.width; PTR.y = (e.clientY - r.top) * VH / r.height;
+      if (PTR.near < .05) { PTR.sx = PTR.x; PTR.sy = PTR.y; }
+      PTR.on = true; PTR.idle = 0;
+    };
+    cv.addEventListener('pointermove', at);
+    cv.addEventListener('pointerleave', () => { PTR.on = false; });
+    cv.addEventListener('pointerdown', e => {
+      at(e); kickT = tsim; kicks++;
+      rings.push([PTR.x, PTR.y, tsim, kicks]); if (rings.length > 4) rings.shift();
+    });
+  }
+  function touch(dt) {
+    PTR.idle += dt;
+    const want = PTR.on && PTR.idle < 1.5 ? 1 : 0;
+    PTR.near += (want - PTR.near) * Math.min(1, dt * (want ? 5 : 2));
+    const f = Math.min(1, dt * 10); PTR.sx += (PTR.x - PTR.sx) * f; PTR.sy += (PTR.y - PTR.sy) * f;
+    SMALLS.forEach(([x0, y0], j) => {                     // a small jelly within 160 px drifts away, then slowly comes back
+      const dx = x0 + 28 - PTR.sx, dy = y0 + 30 - PTR.sy, d = Math.hypot(dx, dy) + .01, o = shy[j];
+      const push = PTR.near * 90 * clamp(1 - d / 160);
+      const tx = clamp(dx / d * push, -x0, VW - 64 - x0), ty = dy / d * push, k = Math.min(1, dt * (push > 0 ? 3 : .7));
+      o[0] += (tx - o[0]) * k; o[1] += (ty - o[1]) * k;
+    });
+  }
+
   // one letter per cell; the brightest wins
   const cell = new Float32Array(COLS * ROWS), chars = new Array(COLS * ROWS), cols = new Array(COLS * ROWS);
   function glyph(px, py, ch, col, a) {
@@ -132,8 +166,8 @@
     }
     // small background jellies, bobbing
     SMALLS.forEach(([x0, y0, c], j) => {
-      const y = y0 + 10 * Math.sin(T * .6 + j * 1.7);
-      SMALL.forEach((line, r) => { for (let k = 0; k < line.length; k++) if (line[k] !== ' ') glyph(x0 + k * CW, y + r * CH, line[k], c, .32 * fadeLoop); });
+      const y = y0 + 10 * Math.sin(T * .6 + j * 1.7) + shy[j][1], x = x0 + shy[j][0];
+      SMALL.forEach((line, r) => { for (let k = 0; k < line.length; k++) if (line[k] !== ' ') glyph(x + k * CW, y + r * CH, line[k], c, .32 * fadeLoop); });
     });
 
     // ---- pose, measured from the reference: every 2 s (from 2.5 s) the bell squeezes in .28 s, ~26% narrower,
@@ -147,8 +181,12 @@
       const q = clamp(tt, 0, 19.75) * 2, i = Math.floor(q), f = q - i;
       return mix(PATH_X[i], PATH_X[Math.min(i + 1, PATH_X.length - 1)], f * f * (3 - 2 * f));
     };
+    const kick = tt => {                                                      // a click: one extra squeeze (lagged like the beat)
+      const a = T - kickT - (t - tt);
+      return a < 0 || a > 1.8 ? 0 : a < .25 ? sm(0, .25, a) : 1 - sm(.25, 1.6, a);
+    };
     function pose(tt) {
-      const c = squeeze(tt), g = mix(.55, 1, sm(0, 2.2, tt));
+      const c = Math.min(1, squeeze(tt) + .7 * kick(tt)), g = mix(.55, 1, sm(0, 2.2, tt));
       const vx = (pathX(tt + .4) - pathX(tt - .4)) / .8;                     // sideways speed, px/s
       const lean = clamp(vx * .004, -.15, .15) + .02 * Math.sin(tt * .7);    // it leans into its swim
       return { x: pathX(tt), y: mix(238, 160 - 57 * c, sm(2.2, 2.75, tt)), HW: 158 * (1 - .26 * c) * g, HD: 150 * (1 + .14 * c) * g,
@@ -157,6 +195,14 @@
     const toP = (P, lx, ly) => [P.x + lx * P.cs - ly * P.sn, P.y + lx * P.sn + ly * P.cs];   // jelly frame → screen
     // the body follows the bell with a delay that grows down its length: arms and tentacles stream behind each push
     const lagged = (d, lag) => pose(t - lag * d / 400);
+    // the pointer parts the arm and tentacles: points within 120 px are pushed away (w = how free the point is)
+    const part = (p, w) => {
+      if (PTR.near < .01) return p;
+      const dx = p[0] - PTR.sx, dy = p[1] - PTR.sy, d2 = dx * dx + dy * dy;
+      if (d2 >= 14400) return p;
+      const d = Math.sqrt(d2) + .01, f = (1 - d / 120) ** 2 * 56 * PTR.near * w / d;
+      p[0] += dx * f; p[1] += dy * f; return p;
+    };
     const P = pose(t), { HW, HD, RIM, cs, sn } = P, ox = P.x, oy = P.y;
     const cx = ox, top = oy;
     const form = sm(0, 1.4, t);                                               // particles gather into the bell
@@ -165,7 +211,11 @@
     const colourOn = sm(5.6, 6.4, t), pIdx = Math.max(0, beat - 3) % PALETTES.length, pPrev = (pIdx + PALETTES.length - 1) % PALETTES.length;
     const wave = clamp(since / 1.2);                                         // the new palette washes down from the top
     counts.colours = t >= 6 ? beat - 2 : 0;
-    const bellCol = (v, u) => {
+    // a click flashes another palette down the bell (.5 s), which fades back by 2.6 s
+    const fAge = T - kickT, flash = fAge < 0 ? 0 : sm(0, .15, fAge) * (1 - sm(1.4, 2.6, fAge)), fWave = clamp(fAge / .5);
+    const fPal = PALETTES[(pIdx + 1 + (kicks + 5) % 6) % PALETTES.length];
+    const bellCol = (v, u) => { const c = bellBase(v, u); return flash > 0 && v < fWave ? mixC(c, grad(fPal, v), flash) : c; };
+    const bellBase = (v, u) => {
       const ang = Math.atan2(u * HW, v * HD + HD * .35);                     // stripes fan out from above the crown
       const striped = ((ang + 2) * 2.1) % 1 < .32 ? BLUE[1] : BLUE[0];          // narrow white wedges on deep blue
       if (colourOn <= 0) return striped;
@@ -225,7 +275,7 @@
       const Q = lagged(d, .6), s = d / 330, ly = Q.HD * .85 + d, mid = 14 * Math.sin(s * 5 + T * .8);
       const turn = Math.cos(s * 6 - T * 1.5), face = Math.abs(turn), w = (54 - 24 * s) * (.3 + .7 * face);
       for (let lx = -w; lx <= w; lx += CW * .5) {
-        const [px, py] = toP(Q, mid + lx, ly), c = Math.round(px / CW), r = Math.round(py / CH);
+        const [px, py] = part(toP(Q, mid + lx, ly), .8 * Math.min(1, d / 120)), c = Math.round(px / CW), r = Math.round(py / CH);
         const fold = Math.abs(Math.sin(lx * .13 + s * 9 + T * 1.6));            // folds: bright ridges, dim troughs
         const ch = Math.abs(lx) > w - CW ? '|' : fold < .22 || face < .35 ? '|' : ARM[Math.floor(hash(c, r, Math.floor(T * 2.5)) * ARM.length)];
         const across = lx / Math.max(w, 1);                                        // rounded across its width: lit edge, shaded edge
@@ -244,7 +294,7 @@
       for (let d = 0; d < len; d += 5) {
         const Q = lagged(d, .75), s = d / 420, lx0 = u0 * Q.HW * .95, ly0 = Q.HD + Q.RIM * z * .85;
         const lx = lx0 + u0 * 30 * Math.sin(Math.min(s * 3, 1.57)) + 20 * s * Math.sin(s * 7 - T * (1.6 + .3 * R(k, 7)) + k);
-        const p = toP(Q, lx, ly0 + d);
+        const p = part(toP(Q, lx, ly0 + d), Math.min(1, d / 90));
         if (prev) {
           const ddx = p[0] - prev[0], ddy = p[1] - prev[1];
           const ch = Math.abs(ddx) < .4 * Math.abs(ddy) ? '|' : ddx * ddy < 0 ? '/' : '\\';
@@ -278,6 +328,16 @@
         const x = bx + Math.cos(a) * dist, y = by + Math.sin(a) * dist + fall, f = 1 - age / 1.8;
         const c = grad(PALETTES[(pIdx + i) % PALETTES.length], R(i, 24));
         glyph(x, y, f > .6 ? '*' : f > .3 ? '+' : '.', c, f); sp++;
+      }
+    }
+    for (const [rx, ry, t0, id] of rings) {                                   // a click: a small ring of rays from the pointer
+      const age = T - t0; if (age < 0 || age > 1.4) continue;
+      const f = (1 - age / 1.4) ** .7, dist = 14 + 70 * (1 - Math.exp(-age * 3.5)), pal = PALETTES[(pIdx + 1 + (id + 5) % 6) % PALETTES.length];
+      for (let i = 0; i < 18; i++) {
+        const a = 6.283 * (i + R(id, 30)) / 18, ca = Math.cos(a), sa = Math.sin(a);
+        const ray = Math.abs(ca) > .92 ? '-' : Math.abs(sa) > .92 ? '|' : ca * sa > 0 ? '\\' : '/';
+        for (let j = 0; j < 2; j++) glyph(rx + ca * (dist - j * 9), ry + sa * (dist - j * 9) * .9, ray, grad(pal, R(i, 31)), f * (1 - j * .35));
+        sp++;
       }
     }
     counts.sparks = sp;
@@ -377,6 +437,7 @@
     acc += now - last; last = now;
     if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      if (!THUMB) touch(dt);
       const t = render(tsim);
       MUSIC.setColour(counts.colours > 0 ? 1 : 0);
       fpsN++;
@@ -385,7 +446,7 @@
       if (hudT > .2) {
         hudT = 0;
         const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
-        hudEl.textContent = pad(`beats ${counts.beats}`, 10) + pad(`tentacles ${counts.tentacles}`, 15) + pad(`colours ${counts.colours}`, 12) + `sparks ${counts.sparks}\nletters ${counts.letters.toLocaleString('en')}`;
+        hudEl.textContent = pad(`beats ${counts.beats}`, 10) + pad(`tentacles ${counts.tentacles}`, 15) + pad(`colours ${counts.colours}`, 12) + `sparks ${counts.sparks}\nletters ${counts.letters.toLocaleString('en')}\nmove near it · click to pulse`;
         clockEl.textContent = '● t ' + t.toFixed(2).padStart(5, '0') + 's';
         cornerEl.textContent = `${fps} fps\n@tahacan3`;
       }

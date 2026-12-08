@@ -411,10 +411,104 @@
   function mirror(x, y, T, FAR, o) {
     const d = y - FAR, k = .55 * (1 - sm(0, 12, d));
     if (k <= 0) return 0;
-    const wob = 1.2 * Math.sin(y * .9 + T * 2.6) + .8 * Math.sin(y * .41 - T * 1.7);
+    let wob = 1.2 * Math.sin(y * .9 + T * 2.6) + .8 * Math.sin(y * .41 - T * 1.7);
+    if (rips.length) wob += ripWob(x, y);
     const sy = clamp(FAR - 1 - Math.round(d * 1.3), 0, FAR - 1), sx = clamp(x + Math.round(wob), 0, W - 1), j = (sy * W + sx) * 3;
     o[0] = bgc[j] * .8; o[1] = bgc[j + 1] * .8; o[2] = bgc[j + 2] * .8;
     return k;
+  }
+
+  // ================= touch: rings on the water, fronds that give way, a puff of the season =================
+  // all additive: while nobody touches the scene it renders exactly as before
+  const WFAR = Math.round(.47 * H);                    // first water row (foot of the far shore)
+  const rips = [], puffs = [];
+  const FRP = new Float32Array(strands.length), FRV = new Float32Array(strands.length);   // frond push (cells) and its speed
+  let hov = null;                                      // pointer over the scene (grid cells), null when away
+  const RIP_LIFE = 2.4;
+  const isWater = (x, y) => { const xi = Math.floor(x); return xi >= 0 && xi < W && y > WFAR + .5 && y < shoreRow[xi]; };
+  // a ring in perspective: bright crest, dark trough just inside it
+  function ring(cx, cy, r, sq, a) {
+    const n = Math.ceil(r * 9) + 6;
+    for (let j = 0; j < n; j++) {
+      const c = Math.cos(j / n * 6.2832), s = Math.sin(j / n * 6.2832);
+      const X = cx + r * c, Y = cy + r * sq * s;
+      if (isWater(X, Y)) put(X, Y, 214, 242, 234, a * .75);
+      const X2 = cx + (r - 1.2) * c, Y2 = cy + (r - 1.2) * sq * s;
+      if (r > 2 && isWater(X2, Y2)) put(X2, Y2, 8, 40, 48, a * .3);
+    }
+  }
+  function drawRips() {
+    for (const p of rips) {
+      for (const [lag, k] of [[0, 1], [.32, .6]]) {    // a second, smaller ring follows the first
+        const u = (p.age - lag) / RIP_LIFE; if (u <= 0 || u >= 1) continue;
+        ring(p.x, p.y, 1 + p.R * k * Math.sqrt(u), p.sq, (1 - u) ** 1.3);
+      }
+      if (p.age < .7) splash(p.x, p.y, p.age, p.seed);
+    }
+  }
+  // the rings also bend the far shore's reflection where they cross it
+  function ripWob(x, y) {
+    let o = 0;
+    for (const p of rips) {
+      const u = p.age / RIP_LIFE; if (u >= 1) continue;
+      const e = Math.hypot(x - p.x, (y - p.y) / p.sq) - (1 + p.R * Math.sqrt(u));
+      if (e > -4 && e < 2) o += 2.2 * (1 - u) * Math.sin(e * 1.8);
+    }
+    return o;
+  }
+  // fronds part around the pointer and swing back on a soft spring (~1 Hz)
+  function fronds(dt) {
+    for (const s of strands) {
+      let tgt = 0;
+      if (hov) {
+        const dx = s.x - hov.x, ad = Math.abs(dx), out = Math.max(s.y0 - hov.y, hov.y - s.y1);   // out < 0: beside the frond
+        if (ad < 6 && out < 3) {
+          const fc = clamp((hov.y - s.y0) / (s.y1 - s.y0), .35, 1);   // move the point beside the pointer ~6 cells clear
+          tgt = (dx < 0 ? -1 : 1) * Math.min(8, (6 - ad) / fc) * (1 - sm(0, 3, out));
+        }
+      }
+      const i = s.id;
+      FRV[i] += ((tgt - FRP[i]) * 40 - FRV[i] * 5) * dt; FRP[i] += FRV[i] * dt;
+      if (!tgt && Math.abs(FRP[i]) < .002 && Math.abs(FRV[i]) < .002) FRP[i] = FRV[i] = 0;
+    }
+  }
+  // a click on land or sky lets loose a few bits of the season: willow fluff, leaves or snow
+  function puff(x, y, S) {
+    const tree = y < canB[clamp(Math.floor(x), 0, W - 1)];
+    if (S.wint > .4) {
+      for (let k = 0; k < 10; k++) puffs.push({ snow: true, x, y, vx: (Math.random() - .5) * 12, vy: -2 - Math.random() * 5, age: 0, life: 2.4 + Math.random() * 1.2, ph: Math.random() * 6.28 });
+    } else if (S.hue > .35 || (tree && S.leaf > .3)) {
+      for (let k = 0; k < 6; k++) {                    // into the leaf system: they flutter down, float or rest, then fade
+        const x0 = x + (Math.random() - .5) * 5, y0 = y + (Math.random() - .5) * 3;
+        const land = Math.min(H - 2, tree || y < WFAR ? Math.max(y0 + 8, 90 + Math.random() * (H - 93)) : y0 + 4 + Math.random() * 12);
+        leafCol(.5 + Math.random() * .45, S.hue > .35 ? .55 + Math.random() * .45 : S.hue * Math.random(), tmpC);
+        leaves.push({ x0, y0, land, age: 0, fall: .8 + (land - y0) * .03 + Math.random() * .8, rest: 2.5 + Math.random() * 2.5,
+          amp: .8 + Math.random() * 1.6, turns: .6 + Math.random() * 1.2, ph: Math.random() * 6.28, drift: 1 + Math.random() * 4,
+          col: [tmpC[0], tmpC[1], tmpC[2]], x: x0, y: y0, flat: true, water: false, alpha: 1 });
+      }
+    } else {
+      for (let k = 0; k < 8; k++) puffs.push({ snow: false, x, y, vx: (Math.random() - .5) * 8, vy: -1 - Math.random() * 4, age: 0, life: 3 + Math.random() * 1.5, ph: Math.random() * 6.28 });
+    }
+    if (puffs.length > 150) puffs.splice(0, puffs.length - 150);
+  }
+  function touchStep(dt, S) {
+    for (let i = rips.length - 1; i >= 0; i--) if ((rips[i].age += dt) > RIP_LIFE) rips.splice(i, 1);
+    const wd = wind(S.t);
+    for (let i = puffs.length - 1; i >= 0; i--) {
+      const p = puffs[i]; p.age += dt;
+      if (p.age > p.life) { puffs.splice(i, 1); continue; }
+      if (p.snow) { p.vx -= p.vx * 1.6 * dt; p.vy += (SNOW_V * .5 - p.vy) * 1.4 * dt; }   // a burst, then a slow fall
+      else { p.vx += (3 + wd - p.vx) * .7 * dt; p.vy += (-1.2 - p.vy) * .9 * dt; }       // fluff rides the breeze, rising
+      p.x += (p.vx + Math.sin(p.age * 2.6 + p.ph) * (p.snow ? 1.5 : 2.5)) * dt; p.y += p.vy * dt;
+    }
+    fronds(dt);
+  }
+  function drawPuffs() {
+    for (const p of puffs) {
+      const a = sm(0, .15, p.age) * (1 - sm(p.life - .8, p.life, p.age));
+      if (p.snow) put(p.x, p.y, 250, 252, 255, a * .95);
+      else { put(p.x, p.y, 240, 242, 226, a * .9); if (Math.sin(p.age * 5 + p.ph) > .6) put(p.x + 1, p.y, 226, 230, 210, a * .5); }   // the tuft glints as it turns
+    }
   }
 
   // ================= scene =================
@@ -567,12 +661,15 @@
       }
     }
 
+    // ---- rings where the water was clicked ----
+    if (rips.length) drawRips();
+
     // ---- willow fronds ----
     for (const s of strands) {
       const n = s.y1 - s.y0;
       for (let j = 0; j < n; j++) {
         const f = j / n, yy = s.y0 + j;
-        const xx = s.x + Math.sin(T * 1.1 + s.ph + j * .06) * Math.pow(f, 1.5) * 1.3;
+        const xx = s.x + Math.sin(T * 1.1 + s.ph + j * .06) * Math.pow(f, 1.5) * 1.3 + FRP[s.id] * f;
         const h1 = hash(s.id, j, 41), h2 = hash(s.id, j, 42), h3 = hash(s.id, j, 43);
         if (yy >= s.yl && h3 < leaf && h1 < .74) {
           const gi = Math.floor(yy) * W + Math.floor(xx), sg = gi >= 0 && gi < N ? sunGlow[gi] : 0;
@@ -637,6 +734,7 @@
         if (x >= 0 && x < W && y >= 0 && y < H) flakesSeen++;
       }
     }
+    if (puffs.length) drawPuffs();
 
     // ---- light shafts: a slow fan of sunbeams through the canopy (summer and autumn) ----
     const rays = S.leaf * (1 - S.wint) * .23;
@@ -760,6 +858,24 @@
   const hintEl = document.getElementById('hint');
   const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
 
+  // pointer → grid cells; a click on the water drops a ring, anywhere else lets loose a puff, hovering parts the fronds
+  if (!THUMB) {
+    const toGrid = e => { const b = cv.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * W, y: (e.clientY - b.top) / b.height * H }; };
+    cv.style.touchAction = 'none';                     // a finger drags through the fronds instead of panning the page
+    cv.addEventListener('pointermove', e => { hov = e.pointerType === 'mouse' || e.buttons ? toGrid(e) : null; });
+    cv.addEventListener('pointerdown', e => {
+      const p = hov = toGrid(e);
+      if (p.x < 0 || p.y < 0 || p.x >= W || p.y >= H) return;
+      if (isWater(p.x, p.y)) {
+        const q = clamp((p.y - WFAR) / (shoreRow[Math.floor(p.x)] - WFAR));   // smaller and flatter toward the far shore
+        rips.push({ x: p.x, y: p.y, age: 0, R: 11 * (.45 + .55 * q), sq: .28 + .14 * q, seed: 100 + Math.floor(Math.random() * 900) });
+        if (rips.length > 8) rips.shift();
+      } else puff(p.x, p.y, season(tsim));
+    });
+    const away = e => { if (e.type !== 'pointerup' || e.pointerType !== 'mouse') hov = null; };
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) cv.addEventListener(ev, away);
+  }
+
   // ================= loop =================
   let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
   let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
@@ -771,7 +887,7 @@
     if (acc >= (THUMB ? 48 : 32)) {
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const S = season(tsim);
-      step(dt, S); render(tsim, S); draw(); MUSIC.setSeason(S);
+      step(dt, S); touchStep(dt, S); render(tsim, S); draw(); MUSIC.setSeason(S);
       fpsN++;
       if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
       hudT += dt;
@@ -779,7 +895,7 @@
         hudT = 0;
         const third = S.flakes > .05 ? `flakes ${flakesSeen}` : `leaves ${leaves.length}`;
         const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
-        hudEl.textContent = pad(S.name, 10) + pad(`sparkles ${sparkles}`, 15) + pad(third, 13) + `swing ${swingDeg >= 0 ? '+' : ''}${swingDeg.toFixed(1)}°`;
+        hudEl.textContent = 'click the water or the sky · brush the willow\n' + pad(S.name, 10) + pad(`sparkles ${sparkles}`, 15) + pad(third, 13) + `swing ${swingDeg >= 0 ? '+' : ''}${swingDeg.toFixed(1)}°`;
         clockEl.textContent = '● t ' + S.t.toFixed(2).padStart(5, '0') + 's';
         cornerEl.textContent = `${fps} fps\n@tahacan3`;
       }

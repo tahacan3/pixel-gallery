@@ -43,8 +43,8 @@
 
   // ================= frame and letter grid =================
   const VW = 720, VH = 860, CW = 8, CH = 11, COLS = VW / CW, ROWS = Math.ceil(VH / CH);
-  const EX = 360, EY = 430;                 // centre of the eye
-  const HW = 372, HT = 150, HB = 118;       // half width, upper and lower opening
+  const EX = 360, EY = 400;                 // centre of the eye
+  const HW = 372, HT = 195, HB = 145;       // half width, upper and lower opening
   const IR = 150, GX = 190, GY = 70;        // iris radius, how far the iris can turn
   const POKES = 3;                          // pokes before the eye lunges
 
@@ -72,12 +72,13 @@
   // each surface has its own letters (sorted by measured ink at start-up) and a colour ramp
   const FONT = 'ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace';
   const KINDS = [
-    { set: ' .:-+=*', col: v => mixC([70, 34, 38], [200, 130, 130], v) },                                 // 0 skin
-    { set: ':=+*%&#@', col: v => mixC([120, 86, 86], [252, 242, 236], v) },                              // 1 white of the eye
+    { set: ' .:-=+', col: v => mixC([70, 46, 50], [190, 160, 160], v) },                                  // 0 skin
+    { set: ':-=+*#%&', col: v => mixC([110, 84, 84], [250, 238, 232], v) },                              // 1 white of the eye
     { set: ' .:-=+*%#@', col: v => grad([[50, 0, 8], [160, 8, 22], [240, 34, 48], [255, 140, 140]], v) },  // 2 iris
     { set: '-~=+*', col: v => grad([[110, 0, 12], [215, 14, 34], [255, 70, 80]], v) },                   // 3 veins
     { set: '%&#@', col: v => mixC([230, 200, 200], [255, 248, 248], v) },                                  // 4 glint
-    { set: '-=', col: v => mixC([90, 52, 58], [240, 205, 205], v) },                                      // 5 lid line
+    { set: '-=+#', col: v => mixC([90, 60, 64], [225, 200, 200], v) },                                   // 5 lid rim
+    { set: ':=+*#%&', col: v => mixC([120, 60, 66], [250, 196, 196], v) },                              // 6 bloodshot white
   ];
   const NL = 24;                                         // brightness levels per surface
   (function sortByInk() {
@@ -178,8 +179,8 @@
       const top = lidTop(dx), bot = lidBot(dx);
       if (wy > top && wy < bot) { eyeball(wx, wy, dx, top, bot); return; }
       const above = top - wy, below = wy - bot;
-      if (above >= 0 && above < 7) { FK = 5; FV = .55 + .35 * (1 - above / 7) * (1 - dx * dx); return; }
-      if (below >= 0 && below < 5) { FK = 5; FV = .35 + .2 * (1 - dx * dx); return; }
+      if (above >= 0 && above < 11) { FK = 5; FV = (.25 + .55 * (1 - above / 11)) * (.55 + .45 * (1 - dx * dx)); return; }
+      if (below >= 0 && below < 7) { FK = 5; FV = (.2 + .4 * (1 - below / 7)) * (.6 + .4 * (1 - dx * dx)); return; }
     }
     if (smallEye(wx, wy)) return;
     skin(wx, wy, dx);
@@ -188,26 +189,31 @@
     // iris and pupil, foreshortened as the ball turns
     const u = (wx - IX) / RXI, v = (wy - IY) / RYI, r = Math.sqrt(u * u + v * v);
     if (r < 1) {
-      const gu = (u + .38) / .12, gv = (v + .42) / .12;
-      if (gu * gu + gv * gv < 1) { FK = 4; FV = .8 + .2 * (1 - gu * gu - gv * gv); return; }
+      const gu = (u + .4) / .1, gv = (v + .36) / .075;
+      if (S.zoom > 1.3) { /* no glints up close */ } else if (gu * gu + gv * gv < 1) { FK = 4; FV = .8 + .2 * (1 - gu * gu - gv * gv); return; }
       const g2u = (u - .3) / .07, g2v = (v - .34) / .07;
-      if (g2u * g2u + g2v * g2v < 1) { FK = 4; FV = .5; return; }
-      const pu = (wx - IX) / PW, pv = (wy - IY) / PH, q = pu * pu + pv * pv;
-      if (q < 1) { FK = 2; FV = q > .7 ? .12 * (q - .7) / .3 : 0; return; }
-      const a = Math.atan2(v, u), pe = Math.sqrt(q);
-      const fib = .55 * vn(a * 9.5 + 40, r * 2.4, 3) + .45 * vn(a * 26 + 90, r * 7, 4);
-      let L = .28 + .55 * fib * fib + .3 * Math.exp(-(((pe - 1.25) / .3) ** 2)) + .25 * S.heart * (1 - r);
-      L *= 1 - .78 * sm(.8, 1, r);
-      L *= 1 - .65 * Math.exp(-(wy - top) / 26);                         // shadow under the upper lid
+      if (S.zoom <= 1.3 && g2u * g2u + g2v * g2v < 1) { FK = 4; FV = .5; return; }
+      const a = Math.atan2(v, u);
+      const pu = (wx - IX) / PW, pv = (wy - IY) / PH, q = (pu * pu + pv * pv) * (1 + .22 * (vn(a * 2.2 + 7, now * .7, 12) - .5));   // a ragged pupil edge
+      if (q < 1) { FK = 2; FV = q > .75 ? .1 * (q - .75) / .25 : 0; return; }
+      const pe = Math.sqrt(q);
+      // fibres: coarse and fine radial streaks; a bright collar round the pupil; a dark limbal ring
+      const fib = .5 * vn(a * 9.5 + 40, r * 2.4, 3) + .3 * vn(a * 26 + 90, r * 7, 4) + .2 * vn(a * 60 + 13, r * 3, 6);
+      const collar = Math.exp(-(((pe - 1.55) / .55) ** 2));
+      let L = .3 + .5 * fib * fib + .55 * collar * (.6 + .4 * fib) + .25 * S.heart * (1 - r);
+      L *= 1 - .85 * sm(.78, .97, r);
+      L *= 1 - .35 * sm(-.2, -1, v);                                       // the top of the iris lies in shade
+      L *= 1 - .6 * Math.exp(-(wy - top) / 30);                          // shadow under the upper lid
       FK = 2; FV = clamp(L); return;
     }
     // the white: round shading, lid shadows, veins that turn with the ball
-    let L = .95 - .5 * dx * dx * dx * dx - .55 * Math.exp(-(wy - top) / 24) - .3 * Math.exp(-(bot - wy) / 14);
-    L -= .2 * Math.exp(-(r - 1) * 5);
+    let L = .97 - .55 * dx * dx * dx * dx - .6 * Math.exp(-(wy - top) / 34) - .4 * Math.exp(-(bot - wy) / 20);
+    L -= .35 * Math.exp(-(r - 1) * 7);                                    // a dark ring round the iris
     const vx = (wx - (IX - EX) * .6) / 4 | 0, vy = (wy - (IY - EY) * .6) / 4 | 0;
     const vv = vx >= 0 && vy >= 0 && vx < VW4 && vy < VH4 ? VEIN[vy * VW4 + vx] * VEINV : 0;
     if (vv > .38) { FK = 3; FV = clamp(vv * (.5 + .5 * L)); return; }
-    FK = 1; FV = clamp(L + .04 * (hash(wx | 0, wy | 0, 5) - .5));
+    const blush = vn(wx / 70, wy / 40, 8) * (.4 + .6 * Math.abs(dx)) + .35 * S.pain;   // bloodshot patches, more toward the corners
+    FK = blush > .62 ? 6 : 1; FV = clamp(L + .12 * (hash(wx / 8 | 0, wy / 11 | 0, 5) - .5));   // neighbours alternate & and %
   }
   function smallEye(wx, wy) {
     for (let i = 0; i < SMALL.length; i++) {
@@ -228,11 +234,14 @@
   function skin(wx, wy, dx) {
     // dark skin: folds that follow the lids, pores, a faint red flicker
     const adx = clamp(dx, -.999, .999), top = EY - HT * (1 - adx * adx), bot = EY + HB * (1 - adx * adx);
-    let L = .2 + .12 * vn(wx / 34, wy / 22, 1) - .08 * sm(300, 520, Math.hypot(wx - EX, (wy - EY) * 1.3));
+    let L = .3 + .14 * vn(wx / 34, wy / 22, 1) + .06 * (hash(wx / 8 | 0, wy / 11 | 0, 13) - .5);
+    L += .05 * Math.exp(-(((wy - (EY - HT - 70)) / 60) ** 2)) * (1 - adx * adx);   // the brow
     for (let k = 1; k <= 3; k++) {
       const d1 = wy - (top - 34 * k - 8 * k * k), d2 = wy - (bot + 26 * k);
-      L += .14 / k * Math.exp(-d1 * d1 / 30) + .1 / k * Math.exp(-d2 * d2 / 26);
+      L += .08 / k * Math.exp(-d1 * d1 / 30) + .06 / k * Math.exp(-d2 * d2 / 26);
     }
+    const gap = Math.abs(dx) < 1 ? Math.min(Math.abs(wy - lidTop(dx)), Math.abs(wy - lidBot(dx))) : Math.hypot((Math.abs(dx) - 1) * HW, wy - closedY(1));
+    L *= .25 + .75 * sm(8, 30, gap);                                       // a dark gap round the eye
     const p = hash(wx / 8 | 0, wy / 11 | 0, 9);
     if (p < .012 + .02 * S.pain) { FK = 3; FV = .3 + .4 * vn(p * 99, now * 2, 2); return; }
     FK = 0; FV = clamp(L);
@@ -321,11 +330,11 @@
     let open = Math.min(blinkO, 1 - .55 * S.flinch, 1 - .6 * drowsy);
     // pupil: a slit when the cursor is near or the eye is hurt, round otherwise
     const near = Math.hypot(S.cx - (VW / 2 + (IX - S.zx) * S.zoom), S.cy - (VH / 2 + (IY - S.zy) * S.zoom));
-    let slitT = Math.max(sm(300, 90, near), S.pain * .9), pupT = 46 - 8 * S.pain;
+    let slitT = Math.max(sm(300, 90, near), S.pain * .9), pupT = 34 - 6 * S.pain;
     // the lunge: gulp the cursor, dilate, leap at the screen, narrow to a slit, cut to black, wake again
     let zoom = 1, zx = EX, zy = EY, cut = 0;
     if (lunging) {
-      if (L < .8) { slitT = 0; pupT = mix(46, 120, sm(0, .8, L)); S.glitch = Math.max(S.glitch, .3 * L); }
+      if (L < .8) { slitT = 0; pupT = mix(34, 120, sm(0, .8, L)); S.glitch = Math.max(S.glitch, .3 * L); }
       else if (L < 2.6) {
         const z = sm(.8, 1.3, L); zoom = 1 + 1.15 * z * z; zx = mix(EX, IX, z); zy = mix(EY, IY, z);
         slitT = sm(1.3, 1.45, L); pupT = mix(120, 60, slitT);
@@ -431,10 +440,14 @@
       const dx = (d.x - EX) / HW, y0 = lidBot(dx) - 2;
       const len = Math.min(d.max, d.v * Math.pow(age, 1.15)), a = 1 - sm(7, 10, age);
       if (a <= 0) continue;
-      const [x, ya] = toScreen(d.x, y0), [, yb] = toScreen(d.x, y0 + len);
-      const w = Math.max(1, 2.2 * K * S.zoom);
-      ctx.fillStyle = `rgba(190,8,22,${(.85 * a).toFixed(2)})`; ctx.fillRect(x - w / 2, ya, w, yb - ya);
-      ctx.fillStyle = `rgba(255,40,55,${a.toFixed(2)})`; ctx.fillRect(x - w * .8, yb - w * 1.6, w * 1.6, w * 2.2);
+      // two or three thin strands side by side, the middle one longest, a stain where they leave the lid
+      const w = Math.max(1, 1.5 * K * S.zoom), [x0, ya] = toScreen(d.x, y0);
+      ctx.fillStyle = `rgba(150,6,18,${(.7 * a).toFixed(2)})`; ctx.fillRect(x0 - 6 * K * S.zoom, ya - w, 12 * K * S.zoom, 4 * w);
+      for (const [off, f] of [[0, 1], [-3.2, .55 + .2 * d.v / 140], [3.4, .3]]) {
+        const [x, yb] = toScreen(d.x + off, y0 + len * f);
+        ctx.fillStyle = `rgba(200,10,26,${(.85 * a).toFixed(2)})`; ctx.fillRect(x - w / 2, ya, w, yb - ya);
+        ctx.fillStyle = `rgba(255,50,64,${a.toFixed(2)})`; ctx.fillRect(x - w, yb - w * 2, w * 2, w * 2.4);
+      }
     }
     S.drips = S.drips.filter(d => t - d.t0 < 10);
   }
