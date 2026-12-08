@@ -1,48 +1,18 @@
 <div align="center">
 
-# Pixel Gallery
+<a href="https://tahacan3.github.io/pixel-gallery/"><img src="media/banner.gif" alt="Pixel Gallery" width="100%"></a>
 
-Small living scenes made of dots.
+Small living scenes made of dots and letters.
 
 [**Open the gallery →**](https://tahacan3.github.io/pixel-gallery/)
 
 </div>
 
-Each scene is one HTML file that draws a tiny world in the browser, dot by dot or letter by letter. Everything moves on its own loop: wind, water, weather, seasons, day and night. The music is generated in code too, so there are no images, videos or sound files behind any of it.
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://tahacan3.github.io/pixel-gallery/scenes/willow-lake/"><img src="media/willow-lake.jpg" alt="Willow Lake"></a><br>
-      <b>Willow Lake</b><br><sub>a willow, a swing and the seasons</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://tahacan3.github.io/pixel-gallery/scenes/canyon-falls/"><img src="media/canyon-falls.jpg" alt="Canyon Falls"></a><br>
-      <b>Canyon Falls</b><br><sub>a waterfall through winter and spring, day and night</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://tahacan3.github.io/pixel-gallery/scenes/snow-bridge/"><img src="media/snow-bridge.jpg" alt="Snow Bridge"></a><br>
-      <b>Snow Bridge</b><br><sub>lamps, sleet and a river at night, in letters</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://tahacan3.github.io/pixel-gallery/scenes/neon-jelly/"><img src="media/neon-jelly.jpg" alt="Neon Jelly"></a><br>
-      <b>Neon Jelly</b><br><sub>a jellyfish of letters, changing colour on every beat</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://tahacan3.github.io/pixel-gallery/scenes/watcher/"><img src="media/watcher.jpg" alt="The Watcher"></a><br>
-      <b>The Watcher</b><br><sub>a red eye of letters that follows your cursor; poke it</sub>
-    </td>
-    <td width="50%"></td>
-  </tr>
-</table>
+Each scene is one HTML file that draws a tiny world in the browser, dot by dot or letter by letter. Everything moves on its own loop: wind, water, weather, seasons, day and night. Most scenes also answer a click or a passing cursor. The music is generated in code too, so there are no images, videos or sound files behind any of it.
 
 ## Watching
 
-Open a scene and click once to start its music. Scenes loop forever; the volume is remembered per scene. They run in any modern browser, on desktop or phone.
+Open a scene and click once to start its music; then click around or move the cursor over it. Scenes loop forever; the volume is remembered per scene. They run in any modern browser, on desktop or phone.
 
 ## How it is made
 
