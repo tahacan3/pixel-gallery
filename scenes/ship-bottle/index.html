@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bottled Storm</title>
+<style>
+  html,body{margin:0;height:100%;background:#030304;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center}
+  .wrap{position:relative;line-height:0}
+  canvas{display:block}
+  .mono{font-family:ui-monospace,"Cascadia Mono","SFMono-Regular",Consolas,monospace;color:#d6d2c4;
+        text-shadow:0 0 3px #000,0 1px 2px #000;pointer-events:none;white-space:pre;line-height:1.5}
+  .hud{position:absolute;left:2.2%;bottom:1.6%}
+  .clock{position:absolute;right:2.2%;top:1.4%}
+  .corner{position:absolute;right:2.2%;bottom:1.6%;text-align:right}
+  .topl{position:absolute;left:2.2%;top:1.4%;display:flex;align-items:center;gap:1.4em;line-height:1}
+  .vol{display:flex;align-items:center;gap:.5em;line-height:1;pointer-events:auto;opacity:.75}
+  .vol:hover{opacity:1}
+  .vol input{width:7em;margin:0;accent-color:#e0b060;cursor:pointer}
+  .back{line-height:1;text-decoration:none;pointer-events:auto;opacity:.75}
+  .back:hover{opacity:1}
+  .thumb .mono{display:none}   /* gallery preview: the scene only */
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="c"></canvas>
+  <div class="mono clock" id="clock"></div>
+  <div class="mono hud" id="hud"></div>
+  <div class="mono corner" id="corner"></div>
+  <div class="topl">
+    <a class="mono back" id="back" href="../../">← gallery</a>
+    <label class="mono vol" id="vol" title="Volume (sound starts on the first click)">♪ <input type="range" id="volR" min="0" max="100"><span id="hint">click for sound</span></label>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ?thumb = live preview inside the gallery: no HUD, no sound, no touch
+  const THUMB = new URLSearchParams(location.search).has('thumb');
+  if (THUMB) document.body.classList.add('thumb');
+
+  // ================= frame and letter grid =================
+  // a fixed 720×860 design, small 6×8 px cells (120×108 letters), so the ship has enough letters for its sails
+  const VW = 720, VH = 860, CW = 6, CH = 8, COLS = VW / CW, ROWS = Math.ceil(VH / CH), N = COLS * ROWS;
+  const FONT = '700 1px ui-monospace,"Cascadia Mono",Consolas,monospace';
+
+  // the bottle lies on its side: a long body with a rounded left end, a straight shoulder and a neck with a cork
+  const CY = 410, R = 210, X0 = 30, RC = 40, XS = 520, XN = 600, NR = 50, XE = 662;
+  const CORK0 = 648, CORK1 = 712, CORKR = 44;
+  const TABLE = 632, SEA = CY + 55, SX0 = 268;                  // table top, calm sea level, the ship's rest x
+
+  // ================= helpers =================
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const sm = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  function hash(x, y, s) {
+    let h = (x * 374761393 + y * 668265263 + s * 1442695041) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+    return (h >>> 0) / 4294967295;
+  }
+  function vn(x, y, s) {
+    const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+    const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return mix(mix(hash(xi, yi, s), hash(xi + 1, yi, s), u), mix(hash(xi, yi + 1, s), hash(xi + 1, yi + 1, s), u), v);
+  }
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+  // half height of the glass at x (0 outside)
+  function body(x) {
+    if (x < X0 || x > XE) return 0;
+    if (x < X0 + RC) { const d = X0 + RC - x; return R - RC + Math.sqrt(Math.max(0, RC * RC - d * d)); }
+    if (x < XS) return R;
+    if (x < XN) return mix(R, NR, (x - XS) / (XN - XS));
+    return NR;
+  }
+  const BODY = new Float32Array(COLS), SLOPE = new Float32Array(COLS);
+  for (let c = 0; c < COLS; c++) { const x = c * CW + CW / 2; BODY[c] = body(x); SLOPE[c] = (body(x + 1) - body(x - 1)) / 2; }
+
+  // ================= glyphs: one white atlas, coloured per cell afterwards =================
+  const GLYPHS = " .,:;'`-_=~^*+/\\|()<>oO0@#%xX&!il";
+  const GI = {}; for (let i = 0; i < GLYPHS.length; i++) GI[GLYPHS[i]] = i;
+
+  const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  const lc = document.createElement('canvas'), lctx = lc.getContext('2d');          // the letters
+  const sm4 = document.createElement('canvas'), sctx = sm4.getContext('2d');        // quarter size, for the glow
+  const atlas = document.createElement('canvas'), actx = atlas.getContext('2d');
+  const colC = document.createElement('canvas'); colC.width = COLS; colC.height = ROWS;   // one colour per cell
+  const colX = colC.getContext('2d'), colI = colX.createImageData(COLS, ROWS), CD = colI.data;
+  const picC = document.createElement('canvas'); picC.width = COLS; picC.height = ROWS;   // soft light under the letters
+  const picX = picC.getContext('2d'), picI = picX.createImageData(COLS, ROWS), PD = picI.data;
+  const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock'), cornerEl = document.getElementById('corner');
+  const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
+  let K = 1, S = 1, TW = 6, TH = 8;
+  function build() {
+    const dpr = THUMB ? .75 : window.devicePixelRatio || 1;
+    S = Math.min(innerWidth / VW, innerHeight / VH); K = S * dpr;
+    cv.width = lc.width = Math.round(VW * K); cv.height = lc.height = Math.round(VH * K);
+    sm4.width = Math.ceil(cv.width / 4); sm4.height = Math.ceil(cv.height / 4);
+    cv.style.width = VW * S + 'px'; cv.style.height = VH * S + 'px';
+    for (const e of topEls) e.style.fontSize = Math.max(9, VW * S * .0185) + 'px';
+    TW = Math.ceil(CW * K); TH = Math.ceil(CH * K);
+    atlas.width = TW * GLYPHS.length; atlas.height = TH;
+    actx.font = FONT.replace('1px', (CH * K * 1.02).toFixed(1) + 'px'); actx.textAlign = 'center'; actx.textBaseline = 'middle';
+    actx.fillStyle = '#fff';
+    for (let i = 1; i < GLYPHS.length; i++) actx.fillText(GLYPHS[i], i * TW + TW / 2, TH / 2 + K * .3);
+  }
+  addEventListener('resize', build); build();
+
+  // ================= per-cell state =================
+  const G = new Uint8Array(N), KIND = new Uint8Array(N);
+  const BG = 0, WALL = 1, WOOD = 2, AIR = 3, CLOUD = 4, WATER = 6, GLASS = 7, CORK = 8, SHIP = 9, BOLT = 10;
+  function put(k, ch, r, g, b, a, p, kd) {
+    G[k] = GI[ch]; KIND[k] = kd;
+    const o = k * 4; CD[o] = r; CD[o + 1] = g; CD[o + 2] = b; CD[o + 3] = a * 255;
+    PD[o] = r * p; PD[o + 1] = g * p; PD[o + 2] = b * p;
+  }
+  // write a letter at scene px, only over the open air inside the bottle
+  function over(x, y, ch, r, g, b, a, p = 0, kd = AIR) {
+    const c = Math.floor(x / CW), rr = Math.floor(y / CH);
+    if (c < 0 || rr < 0 || c >= COLS || rr >= ROWS) return;
+    const k = rr * COLS + c, kn = KIND[k];
+    if (kn !== AIR && kn !== CLOUD && !(kd === BOLT && kn === BOLT)) return;
+    if (kn === BOLT && CD[k * 4 + 3] >= a * 255) return;
+    put(k, ch, r, g, b, a, p, kd);
+  }
+
+  // ================= the sea: a sloshing tilt + travelling waves =================
+  // tilt = slope of the water (dy/dx). It follows a slow scripted rocking through a spring, and a drag adds to its speed.
+  const SEAS = { tilt: 0, w: 0, drift: 0 };
+  const rockAt = T => .075 * Math.sin(.8 * T) + .035 * Math.sin(.33 * T + 1.3) + .018 * Math.sin(1.7 * T + .4);
+  function surf(x, T) {
+    const swell = 4 + 9 * Math.min(1, Math.abs(SEAS.w) * 2.5);
+    return SEA + SEAS.tilt * (x - 345)
+      + swell * .6 * Math.sin(x * .043 - T * 2.0 + 1) + 2.5 * Math.sin(x * .11 + T * 3.1)
+      + swell * .5 * Math.sin(x * .021 + T * 1.1) - SEAS.w * 26 * Math.cos(Math.PI * (x - X0) / (XN - X0));
+  }
+  const SURF = new Float32Array(COLS);
+
+  // ship pose: it rides the water, slides a little downhill and pitches with the slope (smoothed)
+  const SHIPS = { x: SX0, vx: 0, y: SEA, ang: 0, va: 0 };
+  function sea(dt, T) {
+    const k = 7, damp = 1.3;
+    SEAS.w += (-(SEAS.tilt - rockAt(T)) * k - SEAS.w * damp) * dt;
+    SEAS.w = clamp(SEAS.w, -1.2, 1.2);
+    SEAS.tilt = clamp(SEAS.tilt + SEAS.w * dt, -.3, .3);
+    SEAS.drift += (14 + 160 * SEAS.w) * dt;
+    SHIPS.vx += (SEAS.tilt * 260 - (SHIPS.x - SX0) * 2.2 - SHIPS.vx * 1.6) * dt;
+    SHIPS.x = clamp(SHIPS.x + SHIPS.vx * dt, SX0 - 70, SX0 + 70);
+    const a = clamp(Math.atan((surf(SHIPS.x + 80, T) - surf(SHIPS.x - 80, T)) / 160), -.33, .33);
+    const na = SHIPS.ang + (a - SHIPS.ang) * Math.min(1, dt * 5);
+    SHIPS.va = (na - SHIPS.ang) / Math.max(dt, 1e-3); SHIPS.ang = na;
+    SHIPS.y = surf(SHIPS.x, T) + 5;
+  }
+
+  // ================= the ship, in its own frame (u right toward the bow, v up from the waterline) =================
+  const MASTS = [      // u, top, sails [bottom, top, half width]
+    { u: -72, top: 162, sails: [[50, 92, 25], [97, 130, 21], [135, 152, 16]] },
+    { u: 4, top: 196, sails: [[40, 94, 34], [99, 144, 29], [149, 182, 22]] },
+    { u: 78, top: 174, sails: [[42, 90, 29], [95, 134, 25], [139, 162, 19]] },
+  ];
+  const deckAt = u => 30 + 8 * (u / 125) ** 2 + (u < -80 ? 13 : 0) + (u > 96 ? 4 : 0);
+  const inTri = (u, v, a, b, c) => {
+    const d1 = (u - b[0]) * (a[1] - b[1]) - (a[0] - b[0]) * (v - b[1]);
+    const d2 = (u - c[0]) * (b[1] - c[1]) - (b[0] - c[0]) * (v - c[1]);
+    const d3 = (u - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (v - a[1]);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  };
+  const JIB1 = [[78, 166], [190, 57], [150, 47]], JIB2 = [[110, 128], [150, 47], [120, 40]];
+  const segD = (u, v, a, b) => {                // distance from a point to a segment
+    const ex = b[0] - a[0], ey = b[1] - a[1], t = clamp(((u - a[0]) * ex + (v - a[1]) * ey) / (ex * ex + ey * ey));
+    return Math.hypot(u - a[0] - ex * t, v - a[1] - ey * t);
+  };
+  const SPRIT = [[118, 34], [192, 58]];
+  // writes the ship's letter for (u, v) into o; false where there is no ship
+  const o = { ch: '', r: 0, g: 0, b: 0, a: 0, p: 0 };
+  const set = (ch, r, g, b, a, p) => { o.ch = ch; o.r = r; o.g = g; o.b = b; o.a = a; o.p = p; return true; };
+  function shipAt(u, v, c, r, T, F) {
+    if (u < -125 || u > 196 || v < -18 || v > 206) return false;
+    const fl = 1 + .45 * F;                                                   // the lightning flash lights it up
+    for (let m = 0; m < 3; m++) {
+      const M = MASTS[m], du = u - M.u;
+      // pennant at the top, streaming aft
+      if (du < 1 && du > -20 && Math.abs(v - (M.top + 4 + 2.5 * Math.sin(du * .35 + T * 9 + m))) < 3) return set('~', 230, 70 * fl, 50 * fl, .95, .5);
+      if (Math.abs(du) < 2.6 && v > deckAt(M.u) - 2 && v < M.top + 2) return set('|', 120 * fl, 78 * fl, 42 * fl, .95, .2);
+      for (const [vb, vt, hw0] of M.sails) {
+        const hw = hw0 * (1 + .04 * Math.sin(T * 1.7 + m * 2 + vb * .05));
+        if (Math.abs(v - vt - 3) < 2.2 && Math.abs(du) < hw + 6) return set('-', 175 * fl, 115 * fl, 62 * fl, .95, .3);   // yard
+        if (v < vb - 5 || v > vt) continue;
+        const q = (v - vb) / (vt - vb), a = du / hw;
+        const edge = 1 + .09 * Math.sin(Math.PI * q);                                    // the sides belly out
+        if (Math.abs(a) > edge) continue;
+        if (v < vb + 4 * Math.cos(a * 1.5) - 4) continue;                                // the foot curves down in the middle
+        const shade = (.66 + .34 * Math.cos(a * 1.25)) * (.82 + .18 * Math.sin(Math.PI * q));
+        const ch = Math.abs(a) > edge - .16 ? (a < 0 ? '(' : ')') : (r & 1) ? '~' : (c & 1) ? 'o' : 'O';
+        const k = shade * fl;
+        return set(ch, Math.min(255, 255 * k), Math.min(255, 232 * k), Math.min(255, 192 * k + 40 * F), .97, .95);
+      }
+    }
+    // jibs between the foremast and the bowsprit, and the spanker aft of the mizzen
+    if (inTri(u, v, ...JIB1) || inTri(u, v, ...JIB2)) {
+      const k = .66 * fl, e = segD(u, v, JIB1[0], JIB1[1]) < 4 || segD(u, v, JIB2[0], JIB2[1]) < 4;
+      return set(e ? '/' : ')', Math.min(255, 245 * k), Math.min(255, 222 * k), Math.min(255, 180 * k), .9, .8);
+    }
+    if (segD(u, v, SPRIT[0], SPRIT[1]) < 3) return set('/', 190 * fl, 130 * fl, 60 * fl, .95, .3);
+    // hull: rail, gun stripe with lit ports, planks; raked bow, castle at the stern
+    const top = deckAt(u);
+    if (v > top || v < -16) return false;
+    if (u < -118 + Math.max(0, -v) * .8 || u > 118 + .35 * v) return false;
+    const dd = top - v;
+    if (dd < 4) return set('=', 240 * fl, 185 * fl, 92 * fl, .98, .6);
+    if (Math.abs(v - 17) < 3.5) {
+      const port = ((u + 300) % 18) < 6;
+      if (port) { const fk = .8 + .2 * Math.sin(T * 7 + u); return set('o', 255, 205 * fk, 110 * fk, 1, 1); }
+      return set('-', 215 * fl, 150 * fl, 62 * fl, .95, .5);
+    }
+    if (u < -96 && v > 22 && v < 40 && ((u + 300) % 10) < 5) return set('o', 255, 215, 120, 1, 1);   // stern windows
+    if (Math.abs(v - 5) < 3) return set(((u + 309) % 22) < 6 ? 'o' : '_', 200 * fl, 130 * fl, 60 * fl, .9, .5);
+    const k = (.42 + .5 * clamp((v + 16) / 50)) * fl;
+    return set(v < -6 ? '_' : '=', 150 * k, 86 * k, 40 * k, .95, .35);
+  }
+
+  // ================= lightning =================
+  // a bolt picks a crooked way down from the top of the glass; every step is one letter, by its direction
+  const STRIKES = [];
+  let strikes = 0, nextAuto = 2.2;
+  function strike(xT, yT, T) {
+    const pts = [], top = CY - body(xT) + 10;
+    let x = xT + (rnd() - .5) * 80, y = top;
+    const walk = (x, y, yEnd, xT, steps, w, list) => {
+      for (let i = 0; i < steps && y < yEnd; i++) {
+        const nx = x + (rnd() - .5) * 18 + (xT - x) * .18, ny = y + CH;
+        const dx = nx - x;
+        list.push([nx, ny, dx > 3.5 ? '\\' : dx < -3.5 ? '/' : '|', w]);
+        if (w > .7 && rnd() < .16) {                                        // a branch
+          const s = rnd() < .5 ? -1 : 1, br = [];
+          walk(nx, ny, yEnd, nx + s * 120, 3 + (rnd() * 5 | 0), .55, br);
+          list.push(...br);
+        }
+        x = nx; y = ny;
+      }
+      return [x, y];
+    };
+    const yEnd = Math.min(yT, surf(xT, T));
+    walk(x, y, yEnd, xT, 80, 1, pts);
+    STRIKES.push({ t0: T, pts, x: xT, y: yEnd, sea: yEnd >= surf(xT, T) - 2 });
+    if (STRIKES.length > 4) STRIKES.shift();
+    strikes++;
+    MUSIC.thunder(.08 + rnd() * .35, .7 + rnd() * .3);
+  }
+  const boltVis = age => age < 0 ? 0 : age < .06 ? 1 : age < .1 ? .25 : age < .18 ? 1 : Math.exp(-(age - .18) * 7);
+
+  // ================= touch: drag to rock the bottle, click for lightning =================
+  const PTR = { down: false, x: 0, y: 0, moved: 0, t: 0 };
+  let tsim = 0;
+  if (!THUMB) {
+    cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+    const at = e => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * VW / r.width, (e.clientY - r.top) * VH / r.height]; };
+    cv.addEventListener('pointerdown', e => {
+      const [x, y] = at(e); Object.assign(PTR, { down: true, x, y, moved: 0, t: performance.now() });
+      cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing';
+    });
+    cv.addEventListener('pointermove', e => {
+      if (!PTR.down) return;
+      const [x, y] = at(e), dx = x - PTR.x;
+      PTR.moved += Math.hypot(dx, y - PTR.y); PTR.x = x; PTR.y = y;
+      SEAS.w = clamp(SEAS.w + dx * .0035, -1.2, 1.2);                  // pushing sideways rocks the water
+    });
+    const up = () => {
+      if (!PTR.down) return;
+      PTR.down = false; cv.style.cursor = 'grab';
+      if (PTR.moved < 8 && performance.now() - PTR.t < 400) {
+        const x = clamp(PTR.x, X0 + 30, XN - 10), h = body(x);
+        if (Math.abs(PTR.y - CY) < h || PTR.y < CY) strike(x, clamp(PTR.y, CY - h + 40, VH), tsim);
+        else strike(x, VH, tsim);
+        nextAuto = tsim + 3.5 + rnd() * 2;
+      }
+    };
+    cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  }
+
+  // ================= rain inside the glass =================
+  const DROPS = Array.from({ length: 120 }, (_, i) => [X0 + hash(i, 1, 3) * (XN - X0 + 60), hash(i, 2, 3) * 460, .8 + .4 * hash(i, 3, 3)]);
+  // spray thrown up at the bow when the ship pitches
+  const SPRAY = Array.from({ length: 16 }, (_, i) => ({ t0: -9, x: 0, y: 0, vx: 0, vy: 0, i }));
+  let sprayAcc = 0;
+
+  // ================= render =================
+  const counts = { letters: 0 };
+  function render(T, dt) {
+    sea(dt, T);
+    // flash from the bolts in the air
+    let F = 0;
+    for (const s of STRIKES) F = Math.max(F, boltVis(T - s.t0));
+    for (let c = 0; c < COLS; c++) SURF[c] = surf(c * CW + CW / 2, T);
+
+    // ---- base: wall, table, glass, cork, water, air ----
+    const glow = (x, y) => Math.exp(-(((x - SHIPS.x - 20) / 230) ** 2) - (((y - SHIPS.y + 80) / 260) ** 2));   // warm light from the ship
+    for (let r = 0; r < ROWS; r++) {
+      const y = r * CH + CH / 2, dy = y - CY, ady = Math.abs(dy);
+      for (let c = 0; c < COLS; c++) {
+        const k = r * COLS + c, x = c * CW + CW / 2, h = BODY[c];
+        const o4 = k * 4; PD[o4] = PD[o4 + 1] = PD[o4 + 2] = 0; PD[o4 + 3] = 255;
+        // the cork (in front of the neck)
+        if (x >= CORK0 && x <= CORK1 && ady < CORKR) {
+          const n = vn(x * .25, y * .3, 5), e = x > CORK1 - 6 || ady > CORKR - 7;
+          const kk = (e ? .55 : .7 + .35 * n) * (1 + .3 * F);
+          const ch = e ? (ady > CORKR - 7 ? '_' : '|') : 'xX#%o&@'[Math.floor(hash(c, r, 9) * 7)];
+          put(k, ch, 210 * kk, 135 * kk, 70 * kk, .9, .45, CORK); continue;
+        }
+        if (ady >= h) {
+          if (y > TABLE) {                                          // wood: grain along the table, lit by the ship
+            const gy = y - TABLE, n = vn(x * .006 + gy * .002, gy * .16, 3) + .3 * vn(x * .05, gy * .5, 4);
+            let L = .16 + .75 * Math.exp(-(((x - SHIPS.x) / 300) ** 2)) * Math.exp(-gy / 140) + .25 * F * Math.exp(-gy / 90);
+            if (x > X0 - 10 && x < XE && gy < 26) L *= .55;          // the bottle's shadow
+            const ch = gy < 9 ? '_' : n > .92 ? '=' : n > .7 ? '-' : n > .55 ? '~' : '.';
+            put(k, ch, 150 * L, 78 * L, 38 * L, clamp(.35 + .6 * L), .5, WOOD);
+          } else {                                                  // a dark wall with faint folds
+            const fold = .5 + .5 * Math.sin(x * .085 + 3 * vn(x * .02, 0, 1)), L = .04 + .05 * fold + .3 * glow(x, y) + .06 * F;
+            if (hash(c, r, 2) < .4 + .3 * fold) put(k, fold > .6 ? '|' : ':', 150 * L, 100 * L, 70 * L, clamp(L * 1.8), 0, WALL);
+            else { G[k] = 0; KIND[k] = WALL; CD[o4 + 3] = 0; }
+          }
+          continue;
+        }
+        // glass edge: dashed green strokes, by the slope of the outline
+        const e = h - ady, s = SLOPE[c], perp = e / Math.sqrt(1 + s * s);
+        if (perp < 5.5 || x - X0 < 6) {
+          const m = dy < 0 ? -s : s, ch = x - X0 < 6 && Math.abs(s) > 3 ? '|' : Math.abs(m) < .35 ? '-' : m > 0 ? '\\' : '/';
+          const dash = hash(c, r, 11) < .18 ? .35 : 1, kk = (.65 + .35 * (x > XS ? 1 : 0)) * dash * (1 + .4 * F);
+          put(k, ch, 80 * kk, 215 * kk, 125 * kk, .85, .25, GLASS); continue;
+        }
+        const sy = SURF[c];
+        if (y > sy) {                                               // water
+          const d = y - sy;
+          const crest = Math.sin(x * .043 - T * 2.0 + 1);
+          let ch, L, rr = 60, gg = 105, bb = 225;
+          if (d < CH) {                                             // the surface line, foam on the crests
+            ch = crest > .75 ? '^' : '~'; L = 1.05;
+            if (crest > .6) { rr = 190; gg = 215; bb = 255; }
+            else { rr = 120; gg = 160; bb = 250; }
+          } else {
+            const n = vn((x + SEAS.drift) * .045, (y - sy * .4) * .14, 17);
+            const thr = .3 + .22 * clamp(d / 200);
+            if (n < thr) { if (hash(c, r, 21) < .25) { ch = '.'; L = .35; } else { G[k] = 0; KIND[k] = WATER; CD[o4 + 3] = 0; continue; } }
+            else {
+              const sl = (SURF[Math.min(COLS - 1, c + 1)] - SURF[Math.max(0, c - 1)]) / (2 * CW);
+              ch = d < 34 && sl > .35 ? '\\' : d < 34 && sl < -.35 ? '/' : n > .78 ? '=' : n > .6 ? '~' : n > .5 ? '-' : '_';
+              L = (.95 - .5 * clamp(d / 190)) * (.75 + .25 * n);
+            }
+          }
+          L *= 1 + .5 * F;
+          const warm = .35 * glow(x, y) * clamp(1 - d / 70);       // the ship's lights on the water near it
+          put(k, ch, Math.min(255, mix(rr, 240, warm) * L), Math.min(255, mix(gg, 170, warm) * L), Math.min(255, mix(bb, 90, warm) * L), clamp(.5 + .45 * L), .5, WATER);
+          continue;
+        }
+        // air inside the glass: clouds near the top, a faint dot grid below, all lit by the flashes
+        const ty = y - (CY - h);
+        const n = vn(x * .013 - T * .05 - SEAS.drift * .002, y * .05, 7);
+        if (ty < 150 && n > .56) {
+          const a = (n - .56) * 2.2 * (1 - ty / 150) + .55 * F;
+          put(k, n > .7 ? '=' : '-', 120 + 90 * F, 135 + 90 * F, 155 + 90 * F, clamp(a * .75), .15, CLOUD);
+        } else {
+          const a = .07 + .32 * F;
+          put(k, (c + r) & 1 ? ' ' : '.', 110 + 110 * F, 140 + 100 * F, 140 + 110 * F, a, .05 + .2 * F, AIR);
+        }
+      }
+    }
+
+    // ---- highlights on the glass ----
+    const hl = (x0, x1, y, ch, rgb, a) => {
+      for (let x = x0; x < x1; x += CW) {
+        const c = Math.floor(x / CW), r = Math.floor(y / CH), k = r * COLS + c, e = Math.min(x - x0, x1 - x) / 40;
+        if (KIND[k] === GLASS || KIND[k] === CORK) continue;
+        put(k, ch, rgb[0], rgb[1], rgb[2], a * clamp(e), .35, GLASS);
+      }
+    };
+    hl(96, 492, CY - R + 40, '=', [225, 242, 240], .92);
+    hl(110, 470, CY - R + 49, '-', [150, 175, 180], .4);
+    for (let i = 0; i < 8; i++) hl(X0 + 8, X0 + 120 - i * 12, CY - R + 66 + i * 10, '-', [120, 140, 150], .28);
+    hl(290, 500, CY + R - 12, '-', [70, 200, 120], .55);
+    hl(606, 644, CY - 22, '=', [210, 235, 225], .7);
+    for (let i = 0; i < 9; i++) {                                    // dotted gleam along the upper shoulder
+      const x = XS + 10 + i * 8.5, y = CY - mix(R, NR, (x - XS) / (XN - XS)) + 24;
+      over(x, y, ':', 215, 230, 225, .75, .3);
+    }
+
+    // ---- the ship ----
+    const ca = Math.cos(SHIPS.ang), sa = Math.sin(SHIPS.ang);
+    const r0 = Math.max(0, Math.floor((SHIPS.y - 240) / CH)), r1 = Math.min(ROWS - 1, Math.ceil((SHIPS.y + 70) / CH));
+    const c0 = Math.max(0, Math.floor((SHIPS.x - 215) / CW)), c1 = Math.min(COLS - 1, Math.ceil((SHIPS.x + 270) / CW));
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      const k = r * COLS + c, kn = KIND[k];
+      if (kn !== AIR && kn !== CLOUD) continue;
+      const dx = c * CW + CW / 2 - SHIPS.x, dy = r * CH + CH / 2 - SHIPS.y;
+      const u = dx * ca + dy * sa, v = -(-dx * sa + dy * ca);
+      if (shipAt(u, v, c, r, T, F)) put(k, o.ch, o.r, o.g, o.b, o.a, o.p, SHIP);
+    }
+    // rigging: stays from the mast tops, thin and dim
+    const toS = (u, v) => [SHIPS.x + u * ca + v * sa, SHIPS.y + u * sa - v * ca];
+    for (const [a, b] of [[[78, 174], [192, 58]], [[4, 196], [78, 174]], [[4, 196], [-72, 162]], [[-72, 162], [-122, 48]], [[78, 174], [118, 36]], [[4, 196], [-40, 36]]]) {
+      const [ax, ay] = toS(...a), [bx, by] = toS(...b), L = Math.hypot(bx - ax, by - ay), n = Math.ceil(L / 3);
+      const ch = Math.abs(bx - ax) < .4 * Math.abs(by - ay) ? '|' : (bx - ax) * (by - ay) > 0 ? '\\' : '/';
+      for (let i = 0; i <= n; i++) over(mix(ax, bx, i / n), mix(ay, by, i / n), ch, 150, 105, 60, .55, .1);
+    }
+
+    // ---- rain: slanted strokes, only in the air above the water ----
+    for (const [x0, y0, sp] of DROPS) {
+      const span = 470, yy = (y0 + T * 300 * sp) % span, top = CY - R + 6, y = top + yy, x = x0 - .32 * yy;
+      if (x < X0 + 6 || x > XN + 40) continue;
+      const c = Math.floor(x / CW); if (c < 0 || c >= COLS) continue;
+      if (y > SURF[c]) { if (y - SURF[c] < 16) over(x, SURF[c] - 3, ',', 150, 180, 230, .55); continue; }
+      if (Math.abs(y - CY) > BODY[c] - 8) continue;
+      over(x, y, '/', 150 + 80 * F, 165 + 80 * F, 185 + 70 * F, .42 + .3 * F);
+      over(x + 3, y - 9, '/', 120, 135, 155, .18);
+    }
+
+    // ---- spray at the bow ----
+    sprayAcc += dt * (2 + 30 * Math.min(1, Math.abs(SHIPS.va) * 2 + Math.abs(SEAS.w) * .8));
+    const [bx, by] = toS(120, 2);
+    while (sprayAcc > 1) {
+      sprayAcc -= 1;
+      const p = SPRAY.reduce((a, b) => (a.t0 < b.t0 ? a : b));
+      Object.assign(p, { t0: T, x: bx, y: by, vx: 30 + 60 * rnd(), vy: -(40 + 70 * rnd()) });
+    }
+    for (const p of SPRAY) {
+      const age = T - p.t0; if (age > .8) continue;
+      const x = p.x + p.vx * age, y = p.y + p.vy * age + 160 * age * age, f = 1 - age / .8;
+      over(x, y, f > .6 ? '*' : f > .3 ? '\'' : '.', 220, 235, 255, .9 * f, .2);
+    }
+
+    // ---- lightning bolts and the splash where they hit ----
+    for (const s of STRIKES) {
+      const age = T - s.t0, v = boltVis(age);
+      if (v < .02) continue;
+      for (const [x, y, ch, w] of s.pts) over(x, y, ch, 225, 225, 255, clamp(v * w * 1.05), .9 * w * v, BOLT);
+      if (s.sea && age < .7) {
+        const f = 1 - age / .7, rad = 8 + 60 * (1 - Math.exp(-age * 5));
+        for (let i = 0; i < 12; i++) {
+          const a = Math.PI * (i + .5) / 12;
+          over(s.x - Math.cos(a) * rad, s.y - 4 - Math.sin(a) * rad * .45, i % 3 ? '.' : '*', 210, 225, 255, f, .4);
+        }
+      }
+    }
+
+    // ---- scripted strikes keep the storm going (and run the preview) ----
+    if (T >= nextAuto) {
+      const x = X0 + 60 + rnd() * (XS - X0 - 40);
+      strike(x, VH, T);
+      nextAuto = T + 2.6 + rnd() * 2.4;
+    }
+
+    // ---- draw: white letters from the atlas, then each cell's colour through them ----
+    lctx.globalCompositeOperation = 'source-over'; lctx.clearRect(0, 0, lc.width, lc.height);
+    const sx = CW * K, sy = CH * K;
+    let n = 0;
+    for (let k = 0; k < N; k++) {
+      const g = G[k]; if (!g || CD[k * 4 + 3] < 5) continue;
+      lctx.drawImage(atlas, g * TW, 0, TW, TH, (k % COLS) * sx, (k / COLS | 0) * sy, TW, TH);
+      n++;
+    }
+    counts.letters = n;
+    colX.putImageData(colI, 0, 0); picX.putImageData(picI, 0, 0);
+    lctx.globalCompositeOperation = 'source-in'; lctx.imageSmoothingEnabled = false;
+    lctx.drawImage(colC, 0, 0, COLS * sx, ROWS * sy);
+    lctx.globalCompositeOperation = 'source-over';
+
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
+    ctx.fillStyle = '#030304'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.globalCompositeOperation = 'lighter';
+    // soft light under the letters: the cell colours blurred at quarter size
+    sctx.clearRect(0, 0, sm4.width, sm4.height); sctx.imageSmoothingEnabled = true;
+    sctx.filter = `blur(${2.5 * K}px)`; sctx.drawImage(picC, 0, 0, COLS * sx / 4, ROWS * sy / 4); sctx.filter = 'none';
+    ctx.imageSmoothingEnabled = true; ctx.globalAlpha = .55; ctx.drawImage(sm4, 0, 0, cv.width, cv.height);
+    // glow of the letters, then the letters
+    sctx.clearRect(0, 0, sm4.width, sm4.height); sctx.filter = `blur(${1.2 * K}px)`; sctx.drawImage(lc, 0, 0, sm4.width, sm4.height); sctx.filter = 'none';
+    ctx.globalAlpha = .7; ctx.drawImage(sm4, 0, 0, cv.width, cv.height);
+    ctx.globalAlpha = 1; ctx.drawImage(lc, 0, 0);
+    ctx.globalCompositeOperation = 'source-over';
+    return F;
+  }
+
+  // ================= sound =================
+  // generated in code with Web Audio, no audio files: rain hiss, a rolling sea, a slow D minor pad with a plucked line,
+  // and thunder after every strike
+  const MUSIC = (() => {
+    const BAR = 3.6;
+    const CHORDS = [[50, 53, 57, 62], [46, 50, 53, 58], [53, 57, 60, 65], [48, 52, 55, 60]];   // Dm, Bb, F, C (MIDI)
+    const BASS = [38, 34, 41, 36], LINE = [62, 65, 69, 67, 65, 64, 62, 60, 57];
+    const hz = m => 440 * 2 ** ((m - 69) / 12);
+    let ac = null, master, bus, nextBar = 0, bar = 0, vol = .6, noise = null;
+    const gainFor = v => v * v * .9;
+    function impulse(sec) {
+      const n = Math.floor(ac.sampleRate * sec), b = ac.createBuffer(2, n, ac.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2.5; }
+      return b;
+    }
+    function noiseSrc(loop = true) {
+      const s = ac.createBufferSource(); s.buffer = noise; s.loop = loop; return s;
+    }
+    function voice(type, f, t, dur, peak, att, rel, cutoff, dest) {
+      const o = ac.createOscillator(), g = ac.createGain(), lp = ac.createBiquadFilter();
+      o.type = type; o.frequency.value = f;
+      lp.type = 'lowpass'; lp.frequency.value = cutoff;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + att);
+      g.gain.setValueAtTime(peak, t + Math.max(att, dur)); g.gain.setTargetAtTime(0, t + Math.max(att, dur), rel / 4);
+      o.connect(lp).connect(g).connect(dest); o.start(t); o.stop(t + Math.max(att, dur) + rel + .1);
+    }
+    function playBar(t, n) {
+      const c = CHORDS[n % 4];
+      for (const m of c) voice('sawtooth', hz(m), t, BAR, .01, 1.6, 2.5, 650, bus);
+      voice('sine', hz(BASS[n % 4]), t, BAR * .85, .1, .3, 1.5, 220, bus);
+      for (let k = 0; k < 6; k++) if (hash(n, k, 77) < .45)
+        voice('triangle', hz(LINE[(n * 3 + k * 2 + (hash(n, k, 78) * 3 | 0)) % LINE.length] + 12), t + k * BAR / 6, .05, .045, .004, 1.4, 3200, bus);
+    }
+    function schedule() { while (nextBar < ac.currentTime + .8) { playBar(nextBar, bar); nextBar += BAR; bar++; } }
+    function start() {
+      if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+      ac = new AudioContext();
+      master = ac.createGain(); master.gain.value = gainFor(vol);
+      const comp = ac.createDynamicsCompressor(); master.connect(comp).connect(ac.destination);
+      const verb = ac.createConvolver(); verb.buffer = impulse(4);
+      const wet = ac.createGain(); wet.gain.value = .55; verb.connect(wet).connect(master);
+      bus = ac.createGain(); bus.connect(master); bus.connect(verb);
+      noise = ac.createBuffer(1, ac.sampleRate * 3, ac.sampleRate);
+      const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // rain hiss
+      const rs = noiseSrc(), bp = ac.createBiquadFilter(), rg = ac.createGain();
+      bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = .5; rg.gain.value = .05;
+      rs.connect(bp).connect(rg).connect(master); rs.start();
+      // the sea: low noise that swells and falls
+      const ss = noiseSrc(), lp = ac.createBiquadFilter(), sg = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 380; sg.gain.value = .12; lfo.frequency.value = .13; lg.gain.value = .08;
+      lfo.connect(lg).connect(sg.gain); ss.connect(lp).connect(sg).connect(master); ss.start(); lfo.start();
+      nextBar = ac.currentTime + .1;
+      setInterval(schedule, 100); schedule();
+    }
+    function thunder(delay, power) {
+      if (!ac || ac.state !== 'running') return;
+      const t = ac.currentTime + delay;
+      const s = noiseSrc(false), lp = ac.createBiquadFilter(), g = ac.createGain();
+      lp.type = 'lowpass'; lp.frequency.setValueAtTime(1400, t); lp.frequency.exponentialRampToValueAtTime(110, t + 1.6);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.7 * power, t + .03); g.gain.setTargetAtTime(0, t + .15, .7);
+      s.connect(lp).connect(g).connect(bus); s.start(t, Math.random() * .5); s.stop(t + 3);
+      const c = noiseSrc(false), hp = ac.createBiquadFilter(), cg = ac.createGain();       // the crack
+      hp.type = 'highpass'; hp.frequency.value = 1800;
+      cg.gain.setValueAtTime(.35 * power, t - delay * .8); cg.gain.setTargetAtTime(0, t - delay * .8 + .02, .05);
+      c.connect(hp).connect(cg).connect(bus); c.start(t - delay * .8, Math.random()); c.stop(t + .4);
+    }
+    function setVol(v) { vol = v; if (ac) master.gain.setTargetAtTime(gainFor(v), ac.currentTime, .05); }
+    return { start, setVol, thunder, get ctx() { return ac; } };
+  })();
+  window.__music = MUSIC;
+  const volR = document.getElementById('volR');
+  volR.value = localStorage.getItem('sh-vol') ?? 60;
+  MUSIC.setVol(volR.value / 100);
+  volR.addEventListener('input', () => { MUSIC.setVol(volR.value / 100); localStorage.setItem('sh-vol', volR.value); MUSIC.start(); });
+  if (!THUMB) { addEventListener('pointerdown', MUSIC.start); addEventListener('keydown', MUSIC.start); }
+  const hintEl = document.getElementById('hint');
+  const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
+
+  // ================= loop =================
+  let last = performance.now(), acc = 0, hudT = 1, paused = false;
+  let fpsN = 0, fpsT = performance.now(), fps = 0;
+  window.__seek = (s, p = false) => { tsim = s; paused = p; };
+  window.__ship = { SEAS, SHIPS, STRIKES, strike: (x, y) => strike(x, y, tsim) };
+  function frame(now) {
+    if (window.__hold) { last = now; requestAnimationFrame(frame); return; }      // a gallery preview out of view
+    acc += now - last; last = now;
+    if (acc >= (THUMB ? 48 : 32)) {
+      const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
+      render(tsim, paused ? 0 : dt);
+      fpsN++;
+      if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
+      hudT += dt;
+      if (hudT > .2) {
+        hudT = 0;
+        const pad = (s, n) => s + ' '.repeat(Math.max(1, n - s.length));
+        const deg = (SEAS.tilt * 57.3).toFixed(1);
+        hudEl.textContent = pad(`strikes ${strikes}`, 13) + pad(`tilt ${deg >= 0 ? '+' : ''}${deg}°`, 14) + `drops ${DROPS.length}\nletters ${counts.letters.toLocaleString('en')}\ndrag to rock · click for lightning`;
+        clockEl.textContent = '● t ' + tsim.toFixed(2).padStart(6, '0') + 's';
+        cornerEl.textContent = `${fps} fps\n@tahacan3`;
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
