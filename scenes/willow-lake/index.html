@@ -665,6 +665,13 @@
     hctx.putImageData(himg, 0, 0);
   }
 
+  // the glow is blurred on a small canvas (grid × 4) and scaled up: the same look at a fraction of the cost of blurring the full-size canvas
+  const GS = 4, glowC = document.createElement('canvas'); glowC.width = W * GS; glowC.height = H * GS;
+  const gctx = glowC.getContext('2d');
+  function bloom(src, cells, a, w, h) {
+    gctx.clearRect(0, 0, W * GS, H * GS); gctx.filter = `blur(${cells * GS}px)`; gctx.drawImage(src, 0, 0, W * GS, H * GS); gctx.filter = 'none';
+    ctx.globalAlpha = a; ctx.drawImage(glowC, 0, 0, w, h);
+  }
   function draw() {
     const w = W * C, h = H * C;
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
@@ -675,10 +682,8 @@
     // dreamy glow: blurred copies over the dots
     ctx.imageSmoothingEnabled = true;
     ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = .55; ctx.filter = `blur(${C * .9}px)`; ctx.drawImage(lo, 0, 0, w, h);
-    ctx.globalAlpha = .6;  ctx.filter = `blur(${C * 1.4}px)`; ctx.drawImage(hiC, 0, 0, w, h);
-    ctx.globalAlpha = .4;  ctx.filter = `blur(${C * 4.5}px)`; ctx.drawImage(hiC, 0, 0, w, h);
-    ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    bloom(lo, .9, .55, w, h); bloom(hiC, 1.4, .6, w, h); bloom(hiC, 4.5, .4, w, h);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
 
   // ================= music =================

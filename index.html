@@ -60,7 +60,7 @@
     const li = document.createElement('li');
     li.innerHTML =
       `<a class="card" href="scenes/${s.slug}/">
-         <div class="frame" data-w="${s.size[0]}"><iframe src="scenes/${s.slug}/?thumb" title="${s.title}" loading="lazy" tabindex="-1" aria-hidden="true" style="width:${s.size[0]}px;height:${s.size[1]}px"></iframe></div>
+         <div class="frame" data-w="${s.size[0]}"><iframe data-src="scenes/${s.slug}/?thumb" title="${s.title}" tabindex="-1" aria-hidden="true" style="width:${s.size[0]}px;height:${s.size[1]}px"></iframe></div>
          <div class="caption"><span>${s.title}</span><span class="n">${String(i + 1).padStart(2, '0')}</span></div>
          <p class="note">${s.note}</p>
        </a>`;
@@ -75,9 +75,18 @@
 
   // previews out of view stop drawing (they share the page's thread, so each running one slows the others)
   const io = new IntersectionObserver(entries => {
-    for (const e of entries) { try { e.target.contentWindow.__hold = !e.isIntersecting; } catch (_) {} }
+    for (const e of entries) { e.target.out = !e.isIntersecting; try { e.target.contentWindow.__hold = e.target.out; } catch (_) {} }
   });
   document.querySelectorAll('.frame iframe').forEach(f => io.observe(f));
+
+  // previews start one at a time, nearest first: each scene builds its picture on start-up, and starting them all at once froze the page
+  const queue = [...document.querySelectorAll('.frame iframe')];
+  function next() {
+    const f = queue.shift(); if (!f) return;
+    f.addEventListener('load', () => { try { f.contentWindow.__hold = !!f.out; } catch (_) {} setTimeout(next, 120); }, { once: true });
+    f.src = f.dataset.src;
+  }
+  requestAnimationFrame(() => setTimeout(next, 0));   // after the page itself has been drawn
 </script>
 </body>
 </html>

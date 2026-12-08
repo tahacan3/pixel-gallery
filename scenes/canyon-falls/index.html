@@ -520,7 +520,14 @@
       if (!season) { moonL[i] = ML; shadeMap[i] = SHD; }
       out[k3] = o[0]; out[k3 + 1] = o[1]; out[k3 + 2] = o[2];
   }
-  paint(0, baseW); paint(1, baseS);
+  paint(0, baseW);
+  // the spring layer is first needed at t = 10 s: it is painted a few rows per frame after start-up (or at once if needed earlier)
+  let springRows = 0;
+  function paintSpring(rows) {
+    const e = Math.min(H, springRows + rows);
+    for (let y = springRows; y < e; y++) for (let x = 0; x < W; x++) paintDot(x, y, 1, baseS);
+    springRows = e;
+  }
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x, px = (x + .5) * PX, py = (y + .5) * PX;
     if (kind[i] === 8 && (y === 0 || kind[i - W] !== 8)) rim[i] = 1;                         // moonlit top edge of the crown
@@ -714,29 +721,6 @@
   const PDITH = 22;                                                                // dither amplitude between palette colours
   let PAL = null;
   const PMAP = new Int16Array(32768).fill(-1);                                     // 15-bit RGB → palette index, filled as needed
-  function fitPalette(pts, n) {                                                   // pts: [r, g, b, weight] (one per colour bin)
-    const wsum = b => { let w = 0; for (const q of b) w += q[3]; return w; };
-    let boxes = [pts], ws = [wsum(pts)];
-    while (boxes.length < n) {                                                     // split the box with the largest range × √weight
-      let bi = -1, best = 0, bc = 0;
-      boxes.forEach((b, i) => {
-        if (b.length < 2) return;
-        for (let c = 0; c < 3; c++) {
-          let lo = 1e9, hi = -1e9;
-          for (const q of b) { if (q[c] < lo) lo = q[c]; if (q[c] > hi) hi = q[c]; }
-          const sc = (hi - lo) * Math.sqrt(ws[i]);
-          if (sc > best) { best = sc; bi = i; bc = c; }
-        }
-      });
-      if (bi < 0 || best < 1) break;
-      const b = boxes[bi].sort((u, v) => u[bc] - v[bc]);
-      let acc = 0, mid = 1;                                                        // cut at the weighted median
-      for (; mid < b.length - 1; mid++) { acc += b[mid - 1][3]; if (acc >= ws[bi] / 2) break; }
-      const lo = b.slice(0, mid), hi = b.slice(mid);
-      boxes.splice(bi, 1, lo, hi); ws.splice(bi, 1, wsum(lo), wsum(hi));
-    }
-    return boxes.map((b, i) => { const m = [0, 0, 0]; for (const q of b) { m[0] += q[0] * q[3]; m[1] += q[1] * q[3]; m[2] += q[2] * q[3]; } return m.map(v => v / ws[i]); });
-  }
   function palIndex(r, g, b) {
     r = clamp(r, 0, 255) | 0; g = clamp(g, 0, 255) | 0; b = clamp(b, 0, 255) | 0;
     const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
@@ -770,6 +754,7 @@
 
   function render(T, P) {
     const { t, spring, night, winter } = P, day = 1 - night;
+    if (spring > 0 && springRows < H) paintSpring(H);
     const MX = gp(MOON[0]), MY = gp(MOON[1]), MR = gp(MOON[2]);
     const wd = wind(T) * mix(.55, 1, spring);                                     // snow-laden branches sway less
     const drift = Math.sin(T * .5);
@@ -926,16 +911,21 @@
     hctx.putImageData(himg, 0, 0);
   }
 
+  // the glow is blurred on a small canvas (grid × 4) and scaled up: the same look at a fraction of the cost of blurring the full-size canvas
+  const GS = 4, glowC = document.createElement('canvas'); glowC.width = W * GS; glowC.height = H * GS;
+  const gctx = glowC.getContext('2d');
+  function bloom(src, cells, a, w, h) {
+    gctx.clearRect(0, 0, W * GS, H * GS); gctx.filter = `blur(${cells * GS}px)`; gctx.drawImage(src, 0, 0, W * GS, H * GS); gctx.filter = 'none';
+    ctx.globalAlpha = a; ctx.drawImage(glowC, 0, 0, w, h);
+  }
   function draw() {
     const w = W * C, h = H * C;
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
     ctx.imageSmoothingEnabled = false; ctx.drawImage(lo, 0, 0, w, h);
     ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(mask, 0, 0);
     ctx.imageSmoothingEnabled = true; ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = .32; ctx.filter = `blur(${C * .9}px)`; ctx.drawImage(lo, 0, 0, w, h);
-    ctx.globalAlpha = .55; ctx.filter = `blur(${C * 1.6}px)`; ctx.drawImage(hiC, 0, 0, w, h);
-    ctx.globalAlpha = .35; ctx.filter = `blur(${C * 5}px)`; ctx.drawImage(hiC, 0, 0, w, h);
-    ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    bloom(lo, .9, .32, w, h); bloom(hiC, 1.6, .55, w, h); bloom(hiC, 5, .35, w, h);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   }
 
   // ================= music =================
@@ -1024,21 +1014,25 @@
   const hintCheck = setInterval(() => { if (MUSIC.ctx && MUSIC.ctx.state === 'running') { hintEl.hidden = true; clearInterval(hintCheck); } }, 250);
 
   // ================= loop =================
-  if (!NOPAL) {                                                                    // sample every phase once, then fit 128 colours (80 merged the winter reds into the spring oranges)
-    const HW = new Float64Array(32768), HR = new Float64Array(32768), HG = new Float64Array(32768), HB = new Float64Array(32768);
-    for (const T of [1.5, 4, 7.5, 9.5, 12, 14.5, 17.5, 20, 21.7]) {
-      render(T, phase(T));
-      for (let i = 0; i < N; i += 3) {
-        const r = clamp(buf[i * 3] * VG[i], 0, 255), g = clamp(buf[i * 3 + 1] * VG[i], 0, 255), b = clamp(buf[i * 3 + 2] * VG[i], 0, 255);
-        const K = kind[i], w = K === 9 ? 8 : K === 8 || K === 4 || K === 11 ? 4 : 1;   // small, colourful areas (bench, blossom, leaves, ivy) count more
-        const key = (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3);
-        HW[key] += w; HR[key] += r * w; HG[key] += g * w; HB[key] += b * w;
-      }
-    }
-    const pts = [];
-    for (let k = 0; k < 32768; k++) if (HW[k]) pts.push([HR[k] / HW[k], HG[k] / HW[k], HB[k] / HW[k], HW[k]]);
-    PAL = fitPalette(pts, 128);
-  }
+  // 128 colours fitted once (median cut over every phase, weighted toward the small colourful areas) and stored, so start-up does not redo it
+  if (!NOPAL) PAL = [
+    [13.4,19.9,32.3],[19.8,25.3,34.4],[18.8,24.4,43.6],[25.5,23.1,45],[23.8,39.2,41.4],[29.3,37.8,54.8],[37.6,43.1,58.5],[36,45.6,66.6],
+    [60.7,41.8,32.3],[44.9,50.5,64.9],[64,41.9,57.6],[32.4,66.2,45.6],[40.2,64.3,52.9],[70.8,64.5,52.1],[100.8,67.5,49.8],[43.6,86.5,50.8],
+    [59.1,100.2,51.1],[75.8,122.2,49.6],[100.4,150,52.3],[37.1,47,74.9],[43.9,55.4,98.9],[54.6,45,72.9],[57.8,55.9,89.6],[64.4,49.7,87.6],
+    [80.4,57.3,85.3],[54.8,68.8,87.2],[61.9,70.9,106.7],[81.7,70,106.8],[91.3,74.7,116.3],[79.8,73.6,117.9],[61.5,82.5,85.9],[74.6,83.8,99.8],
+    [77.1,81.8,120.4],[69.9,98.1,83.8],[81.1,114.3,87.4],[81.3,105.6,106.7],[95.8,128.5,108.6],[76,80.6,130.8],[96,84,130],[83.1,92.2,133],
+    [105.3,93.2,139.6],[81.5,99.1,136.5],[93.3,109.7,135.4],[83.4,105.8,147.7],[96.6,104.7,148.2],[97.4,121.3,158.7],[97,121.9,168.3],[106.5,132.4,171.3],
+    [100,126.2,183.5],[99.1,147.6,200.5],[120.7,48.6,88.1],[119.9,67.8,74.4],[126.1,87,72.7],[117.5,83,116.5],[113.6,96.4,144],[118.2,125.3,130.4],
+    [114.3,108.9,152.8],[146.1,85,82.9],[145.7,105.7,88.2],[171.3,105.6,92.9],[192.9,122.3,97.8],[184.6,92.2,137.1],[158.1,127.8,126.1],[200.8,117.2,129.6],
+    [116.6,121.5,163.6],[113.5,139.1,178.1],[124.3,134.2,188.3],[137.6,131.2,174.6],[149.2,138.6,191.6],[155.3,138.4,179.9],[192.7,137.8,168],[226.8,139,176.6],
+    [122.6,168.9,58.7],[144.2,183.9,65],[141,176,85.5],[163.8,198.7,72.7],[129.2,157.8,138.7],[130.9,149.8,173.4],[156,149.7,178.8],[156.9,180.5,167.7],
+    [217.8,148.6,114.7],[208.5,156,136],[237.5,170.4,116.5],[183,211.9,83.4],[211,219.5,114.7],[250.4,192.1,128],[254.6,212.6,139.2],[178.2,166.3,172.8],
+    [213.8,168.9,171.3],[243.8,152.9,179.7],[183.7,200.1,180.5],[244.9,212.7,166.2],[254.8,233.1,171.3],[125.7,154.4,198.2],[146.2,157.3,194.3],[150.8,167.4,202.7],
+    [162.2,162,197.3],[175.4,180.8,200.7],[248.8,181.7,208.6],[205.1,198.7,197.4],[225.2,205.9,198.2],[130.3,164.5,214.4],[138.8,170.8,222.3],[126.8,171.6,219.5],
+    [153.7,173.9,219.2],[148.8,182.2,224.6],[157,190.6,232.2],[156.2,194.8,229.2],[166.5,180.8,214.6],[180.9,186.7,227.1],[179,166,233.9],[190.5,180.9,213.7],
+    [174.7,191.2,224.6],[187.7,193.8,219.6],[179.4,201.1,234.7],[184.9,210.1,240.6],[198.1,193.2,223],[204.1,211,232.8],[200.4,215.4,239.7],[211.5,223.3,243.8],
+    [216.8,221,238.8],[222.1,226.1,246.2],[252,196.4,214.7],[226.4,230.5,246.5],[238.7,240.8,249.4],[248.7,244.8,246.7],[254.6,254.5,254.4],[255,235.5,243.2]
+  ];
   let last = performance.now(), acc = 0, tsim = 0, hudT = 1, paused = false;
   let fpsN = 0, fpsT = performance.now(), fps = 0;   // frames drawn in the last second
   window.__seek = (s, p = false) => { tsim = s; paused = p; };
@@ -1049,6 +1043,7 @@
       const dt = Math.min(acc, 100) / 1000; acc = 0; if (!paused) tsim += dt;
       const P = phase(tsim);
       render(tsim, P); draw(); MUSIC.setPhase(P);
+      if (springRows < H) paintSpring(3);
       fpsN++;
       if (now - fpsT >= 1000) { fps = Math.round(fpsN * 1000 / (now - fpsT)); fpsN = 0; fpsT = now; }
       hudT += dt;

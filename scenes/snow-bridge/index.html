@@ -163,14 +163,15 @@
   const NB = BW * BH, NL = LAMPS.length;
   const unlit = new Float32Array(NB), albedo = new Float32Array(NB), lights = LAMPS.map(() => new Float32Array(NB));
   const kind = new Uint8Array(NB);
-  const LC = LAMPS.map(lampC);
+  const LC = LAMPS.map(lampC), SS = THUMB ? 1 : 2, SQ = SS * SS;
+  const FALLOFF = new Float32Array(4098).map((_, j) => Math.exp(-Math.pow(j * 7 / 4096, 1.15)));   // exp(-x^1.15) for x in 0..7, looked up instead of computed per sample
   for (let y = 0; y < BH; y++) for (let x = 0; x < BW; x++) bakeDot(x, y);
   function bakeDot(x, y) {                  // one pixel (a function of its own, so the engine optimizes it once)
     const i = y * BW + x;
     kind[i] = surface((x + .5) * BP, (y + .5) * BP);
-    for (let sy = 0; sy < 2; sy++) for (let sx = 0; sx < 2; sx++) {          // 2×2 samples per pixel: smooth edges
-      const px = x * BP + .5 + sx, py = y * BP + .5 + sy, K = surface(px, py), [v, a] = material(K, px, py);
-      unlit[i] += v / 4; albedo[i] += a / 4;
+    for (let sy = 0; sy < SS; sy++) for (let sx = 0; sx < SS; sx++) {        // 2×2 samples per pixel: smooth edges (one in the small gallery preview)
+      const px = x * BP + (SS === 1 ? 1 : .5 + sx), py = y * BP + (SS === 1 ? 1 : .5 + sy), K = surface(px, py), [v, a] = material(K, px, py);
+      unlit[i] += v / SQ; albedo[i] += a / SQ;
       const lp = K >= 12 ? lampPart(px, py) & 15 : -1;
       for (let k = 0; k < NL; k++) {
         const L = LAMPS[k], lx = L[0], w = L[2], h = L[3], postX = L[4], foot = L[5], cx = LC[k][0], cy = LC[k][1];
@@ -178,7 +179,7 @@
         if (K === 12) l = lp === k ? (postX === lx ? 190 : 255) : 0;          // the glass itself glows (the near one is frosted, softer)
         else {
           const d = Math.hypot(px - cx, (py - cy) * 1.05), reach = 8 + h * 2.4;
-          if (d < reach * 7) l = a * 150 * clamp(h / 24, .45, 1.2) * Math.exp(-Math.pow(d / reach, 1.15));   // light stays close to the lamp; small far lamps are dimmer (beyond 7× reach it is < .02)
+          if (d < reach * 7) { const q = d / reach * (4096 / 7), j = q | 0; l = a * 150 * clamp(h / 24, .45, 1.2) * (FALLOFF[j] + (FALLOFF[j + 1] - FALLOFF[j]) * (q - j)); }   // light stays close to the lamp; small far lamps are dimmer (beyond 7× reach it is < .02)
           if (lp === k) l *= 1.5;
           const onBridge = K === 2 || K === 3 || K === 9 || K === 10 || K === 11;
           if (onBridge && k >= 5 && postX !== lx) {                             // the nearer bridge lamps light the stone around their feet
@@ -196,7 +197,7 @@
             l += 26 * Math.exp(-Math.pow((px - lx) / (2 + w * .8), 2)) * (1 - .7 * depth);
           }
         }
-        lights[k][i] += l / 4;
+        lights[k][i] += l / SQ;
       }
     }
   }

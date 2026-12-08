@@ -90,7 +90,8 @@
 
   // ================= canvas =================
   const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-  const gl = document.createElement('canvas'), gctx = gl.getContext('2d');   // the letters, drawn once and glowed
+  const gl = document.createElement('canvas'), gctx = gl.getContext('2d');
+  const sm4 = document.createElement('canvas'), sctx = sm4.getContext('2d');   // quarter size: the wide glow is blurred here   // the letters, drawn once and glowed
   const hudEl = document.getElementById('hud'), clockEl = document.getElementById('clock'), cornerEl = document.getElementById('corner');
   const topEls = [hudEl, clockEl, cornerEl, document.getElementById('vol'), document.getElementById('back')];
   let K = 1;
@@ -98,6 +99,7 @@
     const dpr = THUMB ? .75 : window.devicePixelRatio || 1, s = Math.min(innerWidth / VW, innerHeight / VH);   // a preview is shown small
     K = s * dpr;
     cv.width = gl.width = Math.round(VW * K); cv.height = gl.height = Math.round(VH * K);
+    sm4.width = Math.ceil(cv.width / 4); sm4.height = Math.ceil(cv.height / 4);
     cv.style.width = VW * s + 'px'; cv.style.height = VH * s + 'px';
     for (const e of topEls) e.style.fontSize = Math.max(9, VW * s * .0185) + 'px';
   }
@@ -297,7 +299,8 @@
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; ctx.filter = 'none';
     ctx.fillStyle = '#020208'; ctx.fillRect(0, 0, cv.width, cv.height);
     ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = .9; ctx.filter = `blur(${6 * K}px)`; ctx.drawImage(gl, 0, 0);   // neon glow
+    sctx.clearRect(0, 0, sm4.width, sm4.height); sctx.filter = `blur(${1.5 * K}px)`; sctx.drawImage(gl, 0, 0, sm4.width, sm4.height); sctx.filter = 'none';
+    ctx.globalAlpha = .9; ctx.drawImage(sm4, 0, 0, cv.width, cv.height);   // neon glow, blurred at quarter size and scaled up
     ctx.globalAlpha = .55; ctx.filter = `blur(${2 * K}px)`; ctx.drawImage(gl, 0, 0);  // tight bloom around each letter
     ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.drawImage(gl, 0, 0);
     ctx.globalCompositeOperation = 'source-over';
