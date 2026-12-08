@@ -156,7 +156,7 @@
     const ex = (u - .56 + .12 * wb) / (.36 + .1 * wb), ey = (v - .86) / .15;
     let d = ex * ex + ey * ey + (fbm(x * .085, y * .12, 16) - .5) * 1.8 + (vn(x * .3, y * .4, 19) - .5) * .18;   // soft edges, not lacy
     d -= .55 * sm(.74, .84, u) * sm(.72, .8, v) * (1 - sm(.84, .92, v));   // trunk base
-    d += 1.2 * (1 - sm(.735, .77, v));                                     // shore strip
+    d += 1.2 * (1 - sm(.745, .8, v));                                      // shore strip
     shadowD[i] = d;
     dapple[i] = fbm(x * .23, y * .3, 17) > .74 ? 1 : 0;
     bladeN[i] = .6 * vn(x * .9, y * .2, 27) + .4 * vn(x * 1.7, y * .35, 28);
@@ -418,6 +418,7 @@
   }
 
   // ================= scene =================
+  const swingTh = T => (4.5 + 1.0 * Math.sin(T * .5)) * Math.sin(2 * Math.PI * T / 4.2 + .075) * Math.PI / 180;
   function render(T, S) {
     const { hue, leaf, gy, gg, snow, wint, warm, litter } = S;
     for (const k in PAL) { const e = PAL[k]; lerpArr(lerpArr(e[0], e[1], warm, tmpA), e[2], wint, cur[k]); }
@@ -456,11 +457,14 @@
           const rp = .9 + .14 * Math.sin(y * 1.9 + 2 * Math.sin(x * .13 + T * .7) - T * 1.3) + (vn(x * .25 + T * .3, y * .8, 34) - .5) * .12;
           r *= dk * rp; g *= dk * rp; b *= dk * rp;
           const gx = (u - .32) / .17, gyy = (v - .63) / .045;   // a wide, flat glitter path, not a blob
-          const G = Math.exp(-(gx * gx + gyy * gyy)) * sun * (.35 + 1.2 * R2[i] * (.6 + .4 * Math.sin(T * 3 + R1[i] * 20)));
+          const streak = sm(.45, .75, vn(x * .09 - T * .25, y * 1.1, 46));   // glitter comes in short horizontal dashes
+          const G = Math.exp(-(gx * gx + gyy * gyy)) * sun * (.2 + 1.3 * streak * (.6 + .4 * Math.sin(T * 3 + R1[i] * 20)));
           const G2 = Math.exp(-(((u - .62) / .08) ** 2 + ((v - .6) / .03) ** 2)) * sun * .35;
-          r += (G * 175 + G2 * 60); g += (G * 160 + G2 * 70); b += (G * 125 + G2 * 60);
+          // autumn: the low sun lays a bright, broken patch of glitter on the water below the fronds
+          const G3 = Math.exp(-(((u - .33 + .015 * Math.sin(y * .7 + T * 2)) / .08) ** 2)) * sm(.55, .59, v) * (1 - sm(.66, .72, v)) * warm * (.35 + .9 * streak);
+          r += (G * 175 + G2 * 60 + G3 * 130); g += (G * 160 + G2 * 70 + G3 * 175); b += (G * 125 + G2 * 60 + G3 * 165);
           // sparkles
-          const dens = ((.1 + .65 * G + .3 * G2) * (1 - .85 * wint) + .02) * (1 - .8 * wint);
+          const dens = ((.03 + .35 * G + .2 * G2 + .5 * G3) * (1 - .85 * wint) + .01) * (1 - .8 * wint);
           if (R3[i] < dens) {
             const tw = Math.pow(Math.max(0, Math.sin(T * (2.2 + R2[i] * 3.5) + R1[i] * 31)), 6);
             if (tw > .15) { const a = clamp(tw * 1.2); r = mix(r, 235, a); g = mix(g, 252, a); b = mix(b, 246, a); if (tw > .4) sparkles++; }
@@ -482,13 +486,15 @@
           const thr = leaf > .02 ? .08 + .92 * Math.pow(leaf, .7) : -1;   // the shadow stays one broad patch while the leaves thin out
           let k = sm(thr, thr - .22, shadowD[i]) * (.55 + .45 * leaf);
           if (dapple[y * W + clamp(x + Math.round(wd * 1.5), 0, W - 1)]) k *= .45;   // sun flecks drift with the breeze
+          const ssx = (x - gp(434 + 394 * Math.sin(swingTh(T)))) / gp(62), ssy = (y - gp(660)) / gp(12);
+          k = Math.max(k, .85 * Math.exp(-((ssx * ssx + ssy * ssy) ** 2)) * (1 - .6 * snow));   // the swing's own shadow
           const tx = .9 + .2 * R2[i];
           r = mix(lr * tx, dr, k); g = mix(lg * tx, dg, k); b = mix(lb * tx, db, k);
           if (litter > 0 && R4[i] < litter * .26) { const c = R2[i]; r = mix(205, 95, c); g = mix(100, 55, c); b = mix(25, 18, c); }
           // snow
           if (snowN[i] < snow * 1.2) {
             const a = clamp((snow * 1.2 - snowN[i]) * 8);
-            let sr = mix(198, 242, R1[i]), sg = mix(210, 247, R1[i]), sb = mix(226, 255, R1[i]);
+            let sr = mix(176, 226, R1[i]), sg = mix(190, 234, R1[i]), sb = mix(212, 250, R1[i]);
             if (shadowD[i] < .18) { sr -= 22; sg -= 18; sb -= 6; }
             const low = 38 * sm(.88, 1, v); sr -= low; sg -= low * .9; sb -= low * .6;   // cool shade toward the bottom
             if (R2[i] > .975) { sr = sg = sb = 255; }
@@ -570,7 +576,7 @@
         const h1 = hash(s.id, j, 41), h2 = hash(s.id, j, 42), h3 = hash(s.id, j, 43);
         if (yy >= s.yl && h3 < leaf && h1 < .74) {
           const gi = Math.floor(yy) * W + Math.floor(xx), sg = gi >= 0 && gi < N ? sunGlow[gi] : 0;
-          const sh = .42 + .2 * h2 - .15 * f + .35 * sg, hh = clamp(hue * 1.6 - h1 * .6);   // olive strands, bright only in the sun
+          const sh = .52 + .2 * h2 - .15 * f + .35 * sg, hh = clamp(hue * 1.6 - h1 * .6);   // olive strands, bright only in the sun
           leafCol(sh, hh, tmpC); put(xx, yy, tmpC[0], tmpC[1], tmpC[2], 1);
           // dense at the top, thinning toward the tip
           if (h2 < .32 + .35 * clamp(1 - (yy - s.yl) / (s.y1 - s.yl))) { leafCol(sh - .2, hh, tmpC); put(xx + 1, yy, tmpC[0], tmpC[1], tmpC[2], .9); }
@@ -591,7 +597,7 @@
     }
 
     // ---- swing ----
-    const th = (4.5 + 1.0 * Math.sin(T * .5)) * Math.sin(2 * Math.PI * T / 4.2 + .075) * Math.PI / 180;
+    const th = swingTh(T);
     swingDeg = th * 180 / Math.PI;
     // pendulum: ropes pivot at the top knot, the seat stays level and traces an arc (rising slightly at the ends)
     const L = 594 - 200, shift = L * Math.sin(th), lift = L * (1 - Math.cos(th));
@@ -633,7 +639,7 @@
     }
 
     // ---- light shafts: a slow fan of sunbeams through the canopy (summer and autumn) ----
-    const rays = S.leaf * (1 - S.wint) * .17;
+    const rays = S.leaf * (1 - S.wint) * .23;
     if (rays > .01) {
       const sr = mix(255, 255, S.warm), sg = mix(250, 214, S.warm), sb = mix(214, 140, S.warm);
       for (let y = 0; y < 120; y++) for (let x = 0; x < W; x++) {
