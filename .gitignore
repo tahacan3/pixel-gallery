@@ -2,3 +2,6 @@
 *.mp3
 *.wav
 *.ogg
+
+# local notes for the assistant, not published
+CLAUDE.md
