@@ -1,10 +1,10 @@
 <div align="center">
 
-<a href="https://tahacan3.github.io/pixel-gallery/"><img src="media/banner.gif" alt="Pixel Gallery" width="100%"></a>
+<a href="https://gallery.ghfox.com/"><img src="media/banner.gif" alt="Pixel Gallery" width="100%"></a>
 
 Small living scenes made of dots and letters.
 
-[**Open the gallery →**](https://tahacan3.github.io/pixel-gallery/)
+[**Open the gallery →**](https://gallery.ghfox.com/)
 
 </div>
 
