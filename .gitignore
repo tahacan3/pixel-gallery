@@ -1,0 +1,8 @@
+# no audio files in the repo
+*.mp3
+*.wav
+*.ogg
+
+# local notes for the assistant, not published
+CLAUDE.md
+tools/
